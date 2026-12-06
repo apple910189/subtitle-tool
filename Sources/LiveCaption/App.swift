@@ -225,6 +225,25 @@ enum LiveCaptionApp {
 
     @MainActor
     static func main() {
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--selftest") {
+            // 非 tty 時 stdout 會整段緩衝，進度訊息要即時看得到。
+            setvbuf(stdout, nil, _IONBF, 0)
+            let path = index + 1 < arguments.count ? arguments[index + 1] : ""
+            let source = arguments.count > index + 2 ? arguments[index + 2] : "en-US"
+            let target = arguments.count > index + 3 ? arguments[index + 3] : "zh-Hant"
+            Task.detached {
+                let code = await SelfTest.run(audioPath: path,
+                                              sourceIdentifier: source,
+                                              targetIdentifier: target)
+                exit(code)
+            }
+            // 不能用 semaphore 擋著 main thread：Translation framework 走 XPC，
+            // 回呼要排進 main queue 才跑得動，擋住就是死鎖。
+            // dispatchMain() 讓 main queue 持續服務，由上面的 exit() 結束程序。
+            dispatchMain()
+        }
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         retainedDelegate = delegate
