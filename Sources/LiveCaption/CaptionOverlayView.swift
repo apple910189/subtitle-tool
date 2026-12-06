@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import Translation
 
@@ -85,6 +86,12 @@ struct CaptionOverlayView: View {
                    help: controller.isRunning ? "停止" : "開始") {
                 Task { await controller.toggle() }
             }
+            button("doc.on.doc", help: "複製畫面上的字幕") {
+                copyToPasteboard(controller.visibleTranscriptText())
+            }
+            button("doc.on.clipboard", help: "複製這一輪的全部字幕") {
+                copyToPasteboard(controller.fullTranscriptText())
+            }
             button("eraser", help: "清除字幕") { controller.clear() }
             button("hand.raised", help: "讓滑鼠穿透字幕（之後要從選單列關閉）") {
                 clickThrough = true
@@ -162,6 +169,26 @@ struct CaptionOverlayView: View {
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.black.opacity(0.78), in: .rect(cornerRadius: 11))
+        // ⌘C 在這裡行不通：nonactivatingPanel 不能成為 key window，
+        // 所以收不到選單的複製指令——而讓它能成為 key window 就會把
+        // 正在看的影片焦點搶走，那正是這個 panel 要避免的事。
+        // 改用右鍵選單和控制列按鈕。
+        .contextMenu {
+            Button("複製原文") { copyToPasteboard(original) }
+            if let translated {
+                Button("複製譯文") { copyToPasteboard(translated) }
+                Button("複製原文與譯文") { copyToPasteboard("\(original)\n\(translated)") }
+            }
+            Divider()
+            Button("複製畫面上的字幕") { copyToPasteboard(controller.visibleTranscriptText()) }
+            Button("複製這一輪的全部字幕") { copyToPasteboard(controller.fullTranscriptText()) }
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func button(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {

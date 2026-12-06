@@ -271,4 +271,26 @@ final class CaptionController {
         })
     }
 
+    // MARK: - 複製
+
+    /// 畫面上看得到的那幾行，純文字。
+    func visibleTranscriptText() -> String {
+        linesAsText(lines)
+    }
+
+    /// 這一輪從頭到現在的全部內容。
+    func fullTranscriptText() -> String {
+        linesAsText(records.map { Line(original: $0.original, translated: $0.translated) })
+    }
+
+    private func linesAsText(_ lines: [Line]) -> String {
+        lines.map { line in
+            if let translated = line.translated {
+                "\(line.original)\n\(translated)"
+            } else {
+                line.original
+            }
+        }
+        .joined(separator: "\n\n")
+    }
 }

@@ -147,6 +147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         translate.toolTip = "關掉就只顯示語音轉出來的原文。執行中切換會重新開始字幕。"
         menu.addItem(translate)
 
+        let copyAll = NSMenuItem(title: "複製全部字幕",
+                                 action: #selector(copyAllCaptions), keyEquivalent: "c")
+        copyAll.target = self
+        menu.addItem(copyAll)
 
         let transcript = NSMenuItem(title: "打開逐字稿資料夾",
                                     action: #selector(revealTranscripts), keyEquivalent: "")
@@ -214,6 +218,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func copyAllCaptions() {
+        let text = controller.fullTranscriptText()
+        guard !text.isEmpty else {
+            log.notice("選單：複製全部字幕，但目前沒有內容")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        log.info("選單：複製全部字幕（\(text.count) 字）")
+    }
 
     @objc private func toggleClickThrough() {
         panel.ignoresMouseEvents.toggle()
