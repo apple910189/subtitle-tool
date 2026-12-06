@@ -1,0 +1,123 @@
+# 即時字幕 LiveCaption
+
+把 Mac **正在播放的聲音**即時轉成文字並翻譯，疊在螢幕上的浮動字幕條裡。
+像 Chrome 的即時字幕，但不限瀏覽器 —— YouTube、Zoom、Podcast、任何 app 的聲音都吃。
+
+**全程離線，不花錢，聲音不會離開這台機器。**
+
+---
+
+## 原理
+
+整條路都走 macOS 26 的系統框架，沒有第三方服務，也不用裝虛擬音效驅動：
+
+| 階段 | 用的東西 | 為什麼 |
+|---|---|---|
+| 擷取系統聲音 | `ScreenCaptureKit` | 不必安裝 BlackHole 之類的驅動，你自己也照常聽得到聲音，還能排除本 app 的聲音避免回授 |
+| 語音辨識 | `SpeechAnalyzer` + `SpeechTranscriber` | macOS 26 的新 API，為長時間串流而設計，沒有舊 `SFSpeechRecognizer` 的一分鐘上限 |
+| 翻譯 | `Translation` framework | 離線翻譯，`lowLatency` 策略專門給即時場景 |
+| 字幕視窗 | `NSPanel` + SwiftUI | 無邊框、背景透明、浮在全螢幕 app 之上，點它不會讓你正在看的影片失焦 |
+
+字幕分兩種顏色，對應辨識器的兩種結果：
+
+- **灰字**：暫定結果（volatile），邊聽邊吐，後面還會被改寫。
+- **白字**：定稿結果（final），不會再變。只有這種才送去翻譯 —— 暫定內容每秒變好幾次，翻了只會閃爍。
+- **黃字**：譯文。
+
+---
+
+## 需求
+
+- macOS 26 以上（`SpeechAnalyzer` 是 26 才有的）
+- Xcode 26 / Swift 6.3 以上
+
+## 安裝
+
+```bash
+./tools/install.sh
+```
+
+建置並裝到 `/Applications/LiveCaption.app`。之後用 Spotlight（⌘空白）搜尋
+「LiveCaption」就能開，不必再跑任何指令。要開機自動啟動的話，
+選單列 →「登入時自動啟動」。
+
+只想建置不安裝：`./tools/build_app.sh`，產物在 `dist/LiveCaption.app`。
+
+打包成 `.app` 不是為了好看，有兩個硬性理由：ScreenCaptureKit 需要「螢幕錄製」權限，
+而 TCC 是靠 bundle identifier 加簽名記住授權的，裸執行檔沒有穩定身分，
+不會出現在系統設定的清單裡；另外「登入時自動啟動」(`SMAppService`) 要求 app
+位在 `/Applications`。
+
+## 第一次執行
+
+App 只待在**選單列**（`captions.bubble` 圖示），不佔 Dock，也不會有視窗跳出來。
+
+1. 第一次按「開始字幕」時，macOS 會要求**螢幕錄製**權限。
+   到「系統設定 → 隱私權與安全性 → 螢幕錄製與系統錄音」打開 LiveCaption，然後**重新開啟 app**。
+2. 第一次使用某個語言，系統會下載語音模型（幾百 MB，只有一次）。
+3. 翻譯語言包若尚未下載，系統會跳出提示；也可以先到
+   「系統設定 → 一般 → 語言與地區 → 翻譯語言」預先下載。
+
+## 使用
+
+| 操作 | 位置 |
+|---|---|
+| 開始／停止 | 選單列，或把滑鼠移到字幕條上按 ▶ |
+| 移動字幕 | 直接拖曳字幕條 |
+| 滑鼠穿透 | 選單列或字幕條上的手掌圖示。開啟後字幕完全不擋操作，**要從選單列關掉** |
+| 重新置中 | 選單列 |
+
+## 排查
+
+選單列 →「**打開記錄檔…**」，或：
+
+```bash
+tail -f ~/Library/Logs/LiveCaption.log
+```
+
+裡面有啟動、權限、每一句定稿、譯文填入、以及字幕視窗的位置與可見狀態。
+刻意只記長度不記內容 —— 不在硬碟上留下聽過的每一句話的逐字稿。
+
+同時也寫 OSLog（`subsystem == "com.samc.livecaption"`），但受限環境下
+`log show` 常常讀不到，所以檔案那份才是主力。
+
+## 自測
+
+字幕沒出來時，這條命令能分辨「是模型／翻譯壞了」還是「只是權限沒給」 ——
+它完全不碰 ScreenCaptureKit：
+
+```bash
+say -o /tmp/t.wav --file-format=WAVE --data-format=LEI16@16000 "Hello, this is a test."
+./dist/LiveCaption.app/Contents/MacOS/LiveCaption --selftest /tmp/t.wav en-US zh-Hant
+```
+
+## 已知限制
+
+- **簽名身分決定 TCC 會不會記住授權**。`build_app.sh` 會自動找 Apple Development
+  憑證來簽；找不到才退回 ad-hoc。ad-hoc 簽名每次重建 cdhash 都會變，macOS 當成
+  不同程式，螢幕錄製要一直重新授權。
+  換過簽名方式或移動過 app 之後，舊記錄要清掉才會重新詢問：
+
+  ```bash
+  tccutil reset ScreenCapture com.samc.livecaption
+  ```
+- **`TranslationSession` 不能存起來事後再用**。`.translationTask` 給的 session
+  只在那個 closure 範圍內有效，超出範圍呼叫 `translate` 會在 framework 內部
+  assertion failure（SIGTRAP，`try?` 攔不住，整個 app 直接死）。
+  所以 `TranslationEngine` 做成工作佇列：session 只待在 `run(with:)` 的區域變數裡。
+- **只抓得到主顯示器的混音**，而且是整台機器的聲音，不能只挑某個 app。
+- **翻譯只翻定稿句子**，所以譯文會比原文晚個半句到一句出現。這是刻意的取捨。
+- 目前語言寫死英文 → 繁體中文（`CaptionController` 的 `sourceLanguage` / `targetLanguage`）。
+
+## 檔案
+
+```
+Sources/LiveCaption/
+├── App.swift                 進入點、NSPanel、選單列
+├── CaptionController.swift   協調層，UI 唯一的狀態來源
+├── SystemAudioCapture.swift  ScreenCaptureKit → 16 kHz 單聲道 PCM
+├── TranscriptionEngine.swift SpeechAnalyzer 包裝
+├── TranslationEngine.swift   Translation framework 包裝
+├── CaptionOverlayView.swift  字幕條 UI
+└── SelfTest.swift            --selftest 模式
+```
