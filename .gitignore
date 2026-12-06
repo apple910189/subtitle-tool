@@ -1,0 +1,19 @@
+# Swift / SwiftPM
+.build/
+.swiftpm/
+*.xcodeproj/
+DerivedData/
+
+# 打包產物
+dist/
+*.app/
+
+# 機敏資料
+.env
+*.pem
+credentials.json
+token.json
+
+# 暫存
+.tmp/
+.DS_Store
