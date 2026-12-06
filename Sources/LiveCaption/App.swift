@@ -138,6 +138,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         show.target = self
         menu.addItem(show)
 
+        menu.addItem(.separator())
+
+        let translate = NSMenuItem(title: "翻譯成中文",
+                                   action: #selector(toggleTranslation), keyEquivalent: "")
+        translate.target = self
+        translate.state = controller.translationEnabled ? .on : .off
+        translate.toolTip = "關掉就只顯示語音轉出來的原文。執行中切換會重新開始字幕。"
+        menu.addItem(translate)
+
+
+        menu.addItem(.separator())
+
         let clickThrough = NSMenuItem(
             title: "滑鼠穿透字幕", action: #selector(toggleClickThrough), keyEquivalent: ""
         )
@@ -177,6 +189,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         describePanel("選單「顯示字幕視窗」之前")
         panel.orderFrontRegardless()
         describePanel("之後")
+    }
+
+    @objc private func toggleTranslation() {
+        let next = !controller.translationEnabled
+        log.info("選單：翻譯 = \(next)")
+        Task { await controller.setTranslationEnabled(next) }
     }
 
     @objc private func toggleClickThrough() {
