@@ -56,27 +56,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let root = RootView(
             controller: controller,
-            setClickThrough: { [weak self] value in self?.panel.ignoresMouseEvents = value },
+            setClickThrough: { [weak self] value in
+                self?.panel.ignoresMouseEvents = value
+                self?.updateStatusIcon()
+                self?.log.info("滑鼠穿透 = \(value)")
+            },
+            onHeightChange: { [weak self] height in self?.resizePanel(contentHeight: height) },
             onClose: { [weak self] in self?.panel.orderOut(nil) }
         )
         panel.contentView = NSHostingView(rootView: root)
     }
 
     /// 擺在主畫面底部置中，距離底部留一點空間避開 Dock。
+    /// 高度只是起始值，之後由內容決定。
     private func positionPanel() {
         guard let screen = NSScreen.main else { return }
         let visible = screen.visibleFrame
         let width = min(900, visible.width * 0.72)
-        let height: CGFloat = 260
         panel.setFrame(
             NSRect(
                 x: visible.midX - width / 2,
                 y: visible.minY + 40,
                 width: width,
-                height: height
+                height: panel.frame.height
             ),
             display: true
         )
+    }
+
+    /// 讓視窗高度貼合字幕內容。
+    ///
+    /// 固定高度會逼 SwiftUI 把長句子壓成一行再截斷成「...」，
+    /// 所以改由內容決定高度。NSWindow 的 origin 在左下角，
+    /// 只改 height 就是往上長，底邊不動——字幕條因此釘在原地。
+    private func resizePanel(contentHeight: CGFloat) {
+        let height = max(60, min(contentHeight.rounded(.up), 700))
+        var frame = panel.frame
+        guard abs(frame.height - height) >= 1 else { return }
+        frame.size.height = height
+        panel.setFrame(frame, display: true, animate: false)
+    }
+
+    /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
+    private func updateStatusIcon() {
+        let through = panel.ignoresMouseEvents
+        statusItem.button?.image = NSImage(
+            systemSymbolName: through ? "hand.raised.slash" : "captions.bubble",
+            accessibilityDescription: through ? "即時字幕（滑鼠穿透中）" : "即時字幕"
+        )
+        statusItem.button?.toolTip = through ? "即時字幕 — 滑鼠穿透中" : "即時字幕"
     }
 
     // MARK: - 選單列
@@ -153,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleClickThrough() {
         panel.ignoresMouseEvents.toggle()
+        updateStatusIcon()
         log.info("選單：滑鼠穿透 = \(panel.ignoresMouseEvents)")
     }
 
@@ -204,6 +233,7 @@ extension AppDelegate: NSMenuDelegate {
 private struct RootView: View {
     let controller: CaptionController
     let setClickThrough: (Bool) -> Void
+    let onHeightChange: (CGFloat) -> Void
     let onClose: () -> Void
 
     @State private var clickThrough = false
@@ -212,6 +242,7 @@ private struct RootView: View {
         CaptionOverlayView(
             controller: controller,
             clickThrough: $clickThrough,
+            onHeightChange: onHeightChange,
             onClose: onClose
         )
         .onChange(of: clickThrough) { _, newValue in setClickThrough(newValue) }
