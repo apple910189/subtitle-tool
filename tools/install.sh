@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 DEST="/Applications/LiveCaption.app"
 
 ./tools/build_app.sh release
+IDENTITY_USED="$(cat .build/.signing-identity 2>/dev/null || true)"
 
 echo
 echo "==> 安裝到 $DEST"
@@ -23,6 +24,13 @@ echo "完成。接下來："
 echo "  1. 用 Spotlight（⌘空白）搜尋「LiveCaption」開啟，或：open -a LiveCaption"
 echo "  2. 它只待在選單列，不佔 Dock"
 echo "  3. 要開機自動啟動：選單列 →「登入時自動啟動」"
-echo
-echo "注意：app 換了位置，macOS 會把它當成新程式，"
-echo "      「螢幕錄製」權限需要重新授權一次。"
+
+if [ -n "$IDENTITY_USED" ]; then
+    echo
+    echo "（用開發者憑證簽名，身分跨重建穩定，不需要重新授權螢幕錄製。）"
+else
+    echo
+    echo "注意：ad-hoc 簽名每次重建身分都會變，「螢幕錄製」權限要重新授權。"
+    echo "      舊記錄先清掉才會重新詢問："
+    echo "      tccutil reset ScreenCapture com.samc.livecaption"
+fi

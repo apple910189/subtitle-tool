@@ -137,9 +137,11 @@ enum SelfTest {
 
         func wait(seconds: Double) async -> String? {
             if let value { return value }
+            // 這個 Task 繼承 Inbox 的 isolation，所以 timedOut() 是同一個
+            // actor 上的呼叫，不需要 await。
             let timeout = Task {
                 try? await Task.sleep(for: .seconds(seconds))
-                await self.timedOut()
+                self.timedOut()
             }
             let result = await withCheckedContinuation { continuation in
                 waiter = continuation

@@ -80,7 +80,7 @@ final class LogFile: @unchecked Sendable {
 
     private func rotateIfNeeded() {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        if (size ?? 0) > maxBytes {
+        if size > maxBytes {
             try? FileManager.default.removeItem(at: url)
         }
     }

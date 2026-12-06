@@ -41,5 +41,8 @@ fi
 codesign --verify --verbose=1 "$APP"
 
 echo
+# 讓 install.sh 知道實際用了哪種簽名，才能給出正確的權限說明。
+echo "$IDENTITY" > .build/.signing-identity
+
 echo "完成：$APP"
 echo "執行：open $APP"
