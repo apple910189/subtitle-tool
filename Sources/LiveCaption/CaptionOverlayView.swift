@@ -6,16 +6,16 @@ import Translation
 ///
 /// 版面由下往上長：新的字幕出現在底部，舊的往上推，眼睛不用追著文字跑。
 ///
-/// 高度**不固定**，由內容決定，再回報給 NSPanel 去調整視窗大小。
-/// 一開始寫成固定高度加 Spacer，結果 SwiftUI 把 Spacer 的擴展優先於
-/// Text 的換行，長句子被壓成一行然後截斷成「...」。
+/// 防截斷的責任放在每個 Text 自己的 fixedSize 上，不是靠改視窗大小。
+/// 中間一度做成「量內容高度再去調整 NSPanel」，結果跟 NSHostingView
+/// 自己的 sizing 打架：高度一次算到 2712 點、視窗 y 變成負的跑出螢幕，
+/// hover 顯示控制列還會觸發「改高度 → 滑鼠脫離 → 收起控制列 → 再改回去」
+/// 的震盪。視窗維持固定高度就沒有這些問題。
 struct CaptionOverlayView: View {
 
     @Bindable var controller: CaptionController
     /// 由視窗層控制「滑鼠穿透」，這裡只負責顯示與切換。
     @Binding var clickThrough: Bool
-    /// 內容高度變了就回報，讓 NSPanel 跟著調整。
-    var onHeightChange: (CGFloat) -> Void
     var onClose: () -> Void
 
     @State private var hovering = false
@@ -45,14 +45,9 @@ struct CaptionOverlayView: View {
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // 關鍵：垂直方向用理想高度，不讓外層把文字壓扁。
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { height in
-            onHeightChange(height)
-        }
+        // 沒有 Spacer：VStack 取自然高度，外層 frame 把它推到底部。
+        // 當初那個 Spacer 的擴展優先於 Text 換行，才害長句被截斷。
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(.easeOut(duration: 0.15), value: controller.lines.count)
         .animation(.easeOut(duration: 0.15), value: hovering)
         .animation(.easeOut(duration: 0.2), value: showClickThroughHint)

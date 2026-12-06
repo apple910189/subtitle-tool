@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let controller = CaptionController()
     private let log = AppLog("ui")
 
+    /// 字幕條的固定高度。內容超過就從頂端裁掉——最新的字幕在底部，
+    /// 被裁掉的是本來就該淡出的舊句子。
+    private let panelHeight: CGFloat = 400
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         makePanel()
         makeStatusItem()
@@ -40,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makePanel() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 260),
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: panelHeight),
             // nonactivatingPanel：點字幕不會讓你正在看的影片失焦。
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -61,14 +65,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateStatusIcon()
                 self?.log.info("滑鼠穿透 = \(value)")
             },
-            onHeightChange: { [weak self] height in self?.resizePanel(contentHeight: height) },
             onClose: { [weak self] in self?.panel.orderOut(nil) }
         )
-        panel.contentView = NSHostingView(rootView: root)
+        let hosting = NSHostingView(rootView: root)
+        // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
+        // 預設會依 intrinsicContentSize 調整視窗，和固定高度的字幕條互相
+        // 拉扯，實測會把視窗撐到 2712 點高並讓 origin.y 變負跑出螢幕。
+        hosting.sizingOptions = []
+        panel.contentView = hosting
     }
 
     /// 擺在主畫面底部置中，距離底部留一點空間避開 Dock。
-    /// 高度只是起始值，之後由內容決定。
     private func positionPanel() {
         guard let screen = NSScreen.main else { return }
         let visible = screen.visibleFrame
@@ -78,24 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 x: visible.midX - width / 2,
                 y: visible.minY + 40,
                 width: width,
-                height: panel.frame.height
+                height: panelHeight
             ),
             display: true
         )
     }
 
-    /// 讓視窗高度貼合字幕內容。
-    ///
-    /// 固定高度會逼 SwiftUI 把長句子壓成一行再截斷成「...」，
-    /// 所以改由內容決定高度。NSWindow 的 origin 在左下角，
-    /// 只改 height 就是往上長，底邊不動——字幕條因此釘在原地。
-    private func resizePanel(contentHeight: CGFloat) {
-        let height = max(60, min(contentHeight.rounded(.up), 700))
-        var frame = panel.frame
-        guard abs(frame.height - height) >= 1 else { return }
-        frame.size.height = height
-        panel.setFrame(frame, display: true, animate: false)
-    }
 
     /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
     private func updateStatusIcon() {
@@ -283,7 +278,6 @@ extension AppDelegate: NSMenuDelegate {
 private struct RootView: View {
     let controller: CaptionController
     let setClickThrough: (Bool) -> Void
-    let onHeightChange: (CGFloat) -> Void
     let onClose: () -> Void
 
     @State private var clickThrough = false
@@ -292,7 +286,6 @@ private struct RootView: View {
         CaptionOverlayView(
             controller: controller,
             clickThrough: $clickThrough,
-            onHeightChange: onHeightChange,
             onClose: onClose
         )
         .onChange(of: clickThrough) { _, newValue in setClickThrough(newValue) }
