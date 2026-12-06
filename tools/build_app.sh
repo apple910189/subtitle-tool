@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# 把 SwiftPM 執行檔包成 .app bundle。
+#
+# 為什麼一定要 bundle：ScreenCaptureKit 要「螢幕錄製」權限，而 TCC 是用
+# bundle identifier 加簽名來記住授權的。裸執行檔沒有穩定身分，每次跑都會
+# 重新問，甚至根本不出現在系統設定的清單裡。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+CONFIG="${1:-release}"
+BUNDLE_ID="com.samc.livecaption"
+APP="dist/LiveCaption.app"
+
+echo "==> swift build -c $CONFIG"
+swift build -c "$CONFIG"
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/LiveCaption"
+[ -x "$BIN" ] || { echo "找不到執行檔：$BIN" >&2; exit 1; }
+
+echo "==> 組 bundle"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/LiveCaption"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+
+# 簽名身分決定 TCC 會不會記住你的授權。
+#
+# ad-hoc 簽名 (`-`) 每次重建 cdhash 都會變，macOS 當成不同的程式，
+# 「螢幕錄製」就要重新授權一次。有 Apple Development 憑證的話，
+# 簽出來帶 team identifier，身分跨重建穩定，授權一次就好。
+IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | grep "Apple Development" | head -1 \
+    | sed -E 's/.*\) ([0-9A-F]{40}) ".*/\1/')"
+
+if [ -n "$IDENTITY" ]; then
+    echo "==> 用 Apple Development 憑證簽名 ($IDENTITY)"
+    codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
+else
+    echo "==> 沒有開發者憑證，退回 ad-hoc 簽名（每次重建都要重新授權螢幕錄製）"
+    codesign --force --sign - --identifier "$BUNDLE_ID" --timestamp=none "$APP"
+fi
+codesign --verify --verbose=1 "$APP"
+
+echo
+echo "完成：$APP"
+echo "執行：open $APP"
