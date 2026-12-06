@@ -148,6 +148,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(translate)
 
 
+        let transcript = NSMenuItem(title: "打開逐字稿資料夾",
+                                    action: #selector(revealTranscripts), keyEquivalent: "")
+        transcript.target = self
+        menu.addItem(transcript)
+
         menu.addItem(.separator())
 
         let clickThrough = NSMenuItem(
@@ -196,6 +201,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.info("選單：翻譯 = \(next)")
         Task { await controller.setTranslationEnabled(next) }
     }
+
+    /// 開這一輪的逐字稿所在資料夾，並選取當前這一份。
+    @objc private func revealTranscripts() {
+        if let url = controller.transcriptURL,
+           FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            let folder = TranscriptWriter.folder
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(folder)
+        }
+    }
+
 
     @objc private func toggleClickThrough() {
         panel.ignoresMouseEvents.toggle()

@@ -33,6 +33,9 @@ final class CaptionController {
     private(set) var state: State = .idle
     /// 語言包還沒下載時，UI 要掛 .translationTask 來觸發系統的下載提示。
     private(set) var pendingTranslationConfiguration: TranslationSession.Configuration?
+    /// 這一輪的逐字稿檔案位置，UI 可以拿去開啟。
+    private(set) var transcriptURL: URL?
+
     var sourceLanguage = Locale.Language(identifier: "en-US")
     var targetLanguage = Locale.Language(identifier: "zh-Hant-TW")
     /// 畫面上保留幾行定稿字幕。
@@ -42,6 +45,20 @@ final class CaptionController {
     private(set) var translationEnabled = true
 
     var isRunning: Bool { state == .running }
+
+    // MARK: - 完整歷史
+
+    private struct Record {
+        let id: UUID
+        let at: Date
+        let original: String
+        var translated: String?
+    }
+
+    private var records: [Record] = []
+    private var writer: TranscriptWriter?
+    private var transcriptDirty = false
+    private var flushTask: Task<Void, Never>?
 
     // MARK: - 元件
 
@@ -72,6 +89,7 @@ final class CaptionController {
         }
 
         lines.removeAll()
+        records.removeAll()
         volatileText = ""
 
         do {
@@ -87,7 +105,16 @@ final class CaptionController {
             self.transcription = transcription
             let format = try await transcription.prepare(locale: locale)
 
-            // 2. 翻譯。關掉時完全不碰，連語言包提示都不會跳。
+            // 2. 逐字稿檔案
+            let started = Date()
+            writer = try? TranscriptWriter(
+                startedAt: started,
+                sourceLanguage: locale.identifier,
+                targetLanguage: translationEnabled ? targetLanguage.maximalIdentifier : nil
+            )
+            transcriptURL = writer?.fileURL
+
+            // 3. 翻譯。關掉時完全不碰，連語言包提示都不會跳。
             if translationEnabled {
                 state = .preparing("正在準備翻譯…")
                 let translation = TranslationEngine(source: sourceLanguage, target: targetLanguage)
@@ -111,7 +138,7 @@ final class CaptionController {
                 }
             }
 
-            // 3. 開辨識串流
+            // 4. 開辨識串流
             state = .preparing("正在啟動辨識…")
             try await transcription.start { [weak self] segment in
                 Task { @MainActor [weak self] in
@@ -119,7 +146,7 @@ final class CaptionController {
                 }
             }
 
-            // 4. 開音訊擷取，格式對齊辨識器要的
+            // 5. 開音訊擷取，格式對齊辨識器要的
             state = .preparing("正在擷取系統音訊…")
             let capture = SystemAudioCapture(targetFormat: format)
             capture.onBuffer = { buffer in
@@ -134,6 +161,7 @@ final class CaptionController {
             try await capture.start()
             self.capture = capture
 
+            startFlushLoop()
             state = .running
             log.info("字幕已開始（翻譯 \(translationEnabled ? "開" : "關")）")
         } catch {
@@ -144,6 +172,10 @@ final class CaptionController {
     }
 
     func stop(resetState: Bool = true) async {
+        flushTask?.cancel()
+        flushTask = nil
+        flush()
+
         await capture?.stop()
         capture = nil
         await transcription?.stop()
@@ -151,6 +183,7 @@ final class CaptionController {
         await translation?.shutdown()
         translation = nil
         pendingTranslationConfiguration = nil
+        writer = nil
         volatileText = ""
         if resetState { state = .idle }
     }
@@ -175,20 +208,26 @@ final class CaptionController {
 
         volatileText = ""
         let line = Line(original: segment.text)
-        log.info("定稿第 \(lines.count + 1) 句（\(segment.text.count) 字）")
+        log.info("定稿第 \(records.count + 1) 句（\(segment.text.count) 字）")
 
         lines.append(line)
         if lines.count > maxLines {
             lines.removeFirst(lines.count - maxLines)
         }
+        records.append(Record(id: line.id, at: line.at, original: line.original))
+        transcriptDirty = true
 
         // 只翻定稿的句子。暫定內容每秒變好幾次，翻了也只是閃爍。
         translation?.enqueue(id: line.id, text: segment.text)
     }
 
     private func fill(id: UUID, translated: String) {
+        if let index = records.firstIndex(where: { $0.id == id }) {
+            records[index].translated = translated
+            transcriptDirty = true
+        }
         guard let index = lines.firstIndex(where: { $0.id == id }) else {
-            log.notice("譯文回來時原句已被捲掉，丟棄")
+            // 譯文回來時原句已經捲出畫面了，但逐字稿還是收得到。
             return
         }
         log.info("譯文填入第 \(index + 1) 行（\(translated.count) 字）")
@@ -207,6 +246,29 @@ final class CaptionController {
     func clear() {
         lines.removeAll()
         volatileText = ""
+    }
+
+    // MARK: - 逐字稿
+
+    /// 每秒檢查一次有沒有變動。用定時 flush 而不是每句立刻寫，
+    /// 是因為譯文會晚到，每次變動都重寫檔案太浪費。
+    private func startFlushLoop() {
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                await MainActor.run { self?.flush() }
+            }
+        }
+    }
+
+    private func flush() {
+        guard transcriptDirty, let writer else { return }
+        transcriptDirty = false
+        writer.save(records.map {
+            TranscriptWriter.Entry(at: $0.at, original: $0.original, translated: $0.translated)
+        })
     }
 
 }
