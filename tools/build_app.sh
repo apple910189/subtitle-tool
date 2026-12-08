@@ -29,7 +29,9 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 # 簽出來帶 team identifier，身分跨重建穩定，授權一次就好。
 IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
     | grep "Apple Development" | head -1 \
-    | sed -E 's/.*\) ([0-9A-F]{40}) ".*/\1/')"
+    | sed -E 's/.*\) ([0-9A-F]{40}) ".*/\1/' || true)"
+# ↑ `|| true` 不能拿掉：沒有憑證時 grep 回傳 1，在 pipefail + set -e 底下
+#   整支腳本會無聲退出，根本走不到下面的 ad-hoc 退路。
 
 if [ -n "$IDENTITY" ]; then
     echo "==> 用 Apple Development 憑證簽名 ($IDENTITY)"
