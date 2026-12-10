@@ -238,7 +238,7 @@ private struct CaptionRow: View {
             }
             Divider()
             Button("複製全部字幕紀錄") { copy(historyText()) }
-            Button("複製這一輪的逐字稿") { copy(transcriptText()) }
+            Button("複製逐字稿") { copy(transcriptText()) }
         }
     }
 

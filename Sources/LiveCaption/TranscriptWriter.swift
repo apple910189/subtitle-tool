@@ -29,7 +29,8 @@ final class TranscriptWriter: @unchecked Sendable {
             .appending(path: "Documents/LiveCaption", directoryHint: .isDirectory)
     }
 
-    init(startedAt: Date, sourceLanguage: String, targetLanguage: String?) throws {
+    /// settings 只描述剛開始時的語言與翻譯；中途切換時由 CaptionController 在內文插說明行。
+    init(startedAt: Date, settings: String) throws {
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd-HHmmss"
         let readable = DateFormatter()
@@ -39,12 +40,10 @@ final class TranscriptWriter: @unchecked Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         fileURL = folder.appending(path: "逐字稿-\(stamp.string(from: startedAt)).txt")
 
-        let translation = targetLanguage.map { "翻譯成 \($0)" } ?? "未啟用翻譯"
         header = """
             # 即時字幕逐字稿
             # 開始時間：\(readable.string(from: startedAt))
-            # 來源語言：\(sourceLanguage)
-            # \(translation)
+            # 開始時：\(settings)
 
 
             """

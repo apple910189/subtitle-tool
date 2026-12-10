@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         positionPanel()
         showPanels()
         startPointerTracking()
+        installCopyShortcut()
         log.info("啟動完成 \(AppVersion.display)，記錄檔：\(LogFile.shared.path)")
         describePanel("啟動後")
     }
@@ -415,6 +416,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 這是 .accessory App，沒有「編輯」選單，⌘C 不會自動對應到 copy:。
+    /// 原本覆寫 CaptionPanel.performKeyEquivalent，實測收不到（記錄顯示面板確實成了 key，
+    /// 但 ⌘C 沒走到那裡）。改用 local monitor：App 收到的每個鍵盤事件派送前都會先經過這裡。
+    /// copy: 送到第一回應者，也就是 SwiftUI 反白中的那段文字——右鍵「拷貝」用的是同一招，已確認有效。
+    private func installCopyShortcut() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // 先取出單純的值，NSEvent 本身不能跨進 MainActor.assumeIsolated。
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command, let key = event.charactersIgnoringModifiers,
+                  key == "c" || key == "a" else { return event }
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, NSApp.keyWindow === self.panel else { return false }
+                let action = key == "c" ? #selector(NSText.copy(_:)) : #selector(NSText.selectAll(_:))
+                let handled = NSApp.sendAction(action, to: nil, from: self.panel)
+                self.log.info("⌘\(key)：\(handled ? "已處理" : "沒有對象（可能沒反白）")")
+                return handled
+            }
+            return handled ? nil : event
+        }
+    }
+
     /// 字幕面板為了 ⌘C 會在被點時暫時拿走鍵盤；游標一離開 app 就還回去，
     /// 這樣回到影片上按空白鍵還是給播放器，不必先點一下影片。
     /// 沒有「交出 key」的公開 API（resignKey 文件明說不要直接呼叫），
@@ -571,19 +593,6 @@ extension AppDelegate: NSMenuDelegate {
 final class CaptionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
-    /// 這是 .accessory App，沒有選單列的「編輯」選單，⌘C 不會自動對應到 copy:，
-    /// 只好在這裡自己轉。copy: 會送到第一回應者，也就是 SwiftUI 反白中的那段文字。
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, let key = event.charactersIgnoringModifiers {
-            switch key {
-            case "c": return NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
-            case "a": return NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: self)
-            default: break
-            }
-        }
-        return super.performKeyEquivalent(with: event)
-    }
 }
 
 extension AppDelegate: NSWindowDelegate {

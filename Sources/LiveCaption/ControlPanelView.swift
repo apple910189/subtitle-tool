@@ -59,7 +59,7 @@ struct ControlPanelView: View {
             button("doc.on.doc", help: "複製全部字幕紀錄") {
                 copyToPasteboard(controller.historyText())
             }
-            button("doc.on.clipboard", help: "複製這一輪的逐字稿（已分段）") {
+            button("doc.on.clipboard", help: "複製逐字稿（已分段）") {
                 copyToPasteboard(controller.fullTranscriptText())
             }
             button("folder", help: "打開逐字稿資料夾") { actions.revealTranscripts() }
