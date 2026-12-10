@@ -1,0 +1,49 @@
+# AGENTS.md — 給 AI 協作者（Claude Code 等）的專案規則
+
+專案介紹、原理與安裝見 [README.md](README.md)。這份只放「動手改這個 repo 時要遵守的事」。
+
+## Commit 規則
+
+1. **動工前先看 `git status`。** 工作區若已有別人（使用者或其他 session）的改動，先把當下內容單獨 commit，再開始自己的修改。不要把兩者混進同一個 commit。
+2. **版本號放在 commit message 第一行，只寫版本、不寫 build 號。** 格式：
+
+   ```
+   新增：v0.1.5 可選英文或中文語音，中文語音不翻譯
+   ```
+
+   - 類型用中文：`新增：`、`修正：`、`調整：`、`文件：` 等。
+   - 版本取自 `Resources/Info.plist` 的 `CFBundleShortVersionString`。
+   - 先跑 `tools/build_app.sh` 或 `tools/restart.sh` 讓版本遞增，**再用遞增後的版本**寫 message。
+   - 只改文件、沒動 `Sources/` 或 `Package.swift` 時版本不會遞增，沿用目前版本即可。
+3. commit message 內文用中文條列說明改了什麼。
+
+**為什麼：** 曾經有一次 commit 混進了不是自己寫的改動，而且沒標版本，事後很難對應到 app 裡顯示的版本。
+
+## 建置與測試
+
+| 指令 | 用途 |
+|---|---|
+| `swift build` | 快速確認能編譯 |
+| `./tools/restart.sh` | 重新打包（版本自動遞增）、關掉舊的、開新版。改完程式碼跑這支 |
+| `./tools/build_app.sh` | 只打包成 `dist/LiveCaption.app` |
+| `./tools/install.sh` | 裝到 `/Applications`（「登入時自動啟動」需要） |
+
+- 版本遞增機制：`build_app.sh` 比對 `Sources/` 與 `Package.swift` 的雜湊，有變才把 patch 版本和 build 號加一。版本號只存在 `Resources/Info.plist`。
+- 記錄檔：`~/Library/Logs/LiveCaption.log`。視窗位置、穿透狀態等診斷資訊都寫在這裡。
+- LiveCaption 是 `.accessory` app（只在選單列），電腦操作工具的 app 清單裡找不到它，無法用截圖自動驗證 UI，要請使用者手動確認。
+
+## 設計上的地雷（改 UI 前先讀）
+
+- **兩個視窗：** 字幕（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。
+- **`nonactivatingPanel`：** 點字幕不能搶走影片的焦點，所以 app 永遠不會變成作用中。後果：
+  - 系統 tooltip（`.help`）不會出現，提示要自己畫。
+  - ⌘C 收不到，複製靠右鍵選單和按鈕。
+  - 自訂 NSView 要 `acceptsFirstMouse` 回傳 `true`，否則第一下點擊會被吃掉。
+- **拖曳：** `isMovableByWindowBackground` 對 `NSHostingView` 無效。拖曳靠 `WindowDragArea` 自己追蹤螢幕座標。
+- **視窗大小：** `NSHostingView.sizingOptions = []`，不要讓 SwiftUI 驅動視窗大小。曾經把視窗撐到 2712 點高、跑出螢幕。字幕視窗固定高度，控制面板的高度由內容回報後再由 AppDelegate 設定（底邊不動、往上長）。
+- **翻譯：** `.translationTask` 必須掛在一直存在的 view 上（目前在 `CaptionOverlayView`）。翻譯迴圈就住在那個 closure 裡。
+- **共用狀態：** 穿透、隱藏文字、透明度都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
+
+## 溝通
+
+- 使用者以繁體中文溝通，程式註解也用繁體中文，而且要寫「為什麼」，不只寫「做什麼」。
