@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var companionSpaces: Set<UInt64> = []
     /// 上一次看到的作用中桌面與所有桌面，用來判斷「剛從主桌面開出來的全螢幕」。
     private var lastActiveSpace: UInt64?
+    /// 字幕視窗目前是否暫時設成跨所有桌面（只在跟隨的全螢幕裡）。
+    private var joinedAllSpaces = false
     private var knownSpaces: Set<UInt64> = []
     /// 釘選模式下，目前在主桌面以外（又不是全螢幕）的桌面，字幕暫時收起來。
     private var hiddenOffHome = false
@@ -126,15 +128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return panel
     }
 
-    /// 釘選：出現在每個桌面，包括影片全螢幕時的那個桌面（全螢幕會開一個新桌面，
-    ///   只待在原桌面的話字幕就被擠掉了）。
-    /// 沒釘選：一般視窗，只待在一個桌面（使用者不要字幕跟著切換桌面），
-    ///   .managed 讓它出現在指揮中心、可以拖到別的桌面。
-    private var windowBehavior: NSWindow.CollectionBehavior {
-        overlay.pinnedOnTop
-            ? [.canJoinAllSpaces, .fullScreenAuxiliary]
-            : [.managed, .fullScreenAuxiliary]
-    }
+    /// 平常只待在一個桌面（使用者不要字幕跟著切換桌面），.managed 讓它出現在指揮中心、
+    /// 可以拖到別的桌面。釘選時進入跟隨的全螢幕才暫時改成跨桌面，見 setJoinAllSpaces。
+    private var windowBehavior: NSWindow.CollectionBehavior { [.managed, .fullScreenAuxiliary] }
 
     private func makePanels() {
         panel = makeOverlayPanel(height: captionHeight, keyable: true)
@@ -548,6 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyPinned(_ pinned: Bool) {
         // 切換模式時就在目前的桌面上，以它為主桌面。
         hiddenOffHome = false
+        joinedAllSpaces = false
         setHomeToActiveSpace(userInitiated: false)
         detachControlPanel()
         detachSettingsPanel()
@@ -617,27 +614,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.spaceDidChange()
                 // 跨桌面拖曳時，子視窗（控制列）可能沒跟準，換完桌面重新對齊。
                 self.realignControlPanel()
-                guard !self.isCollapsed,
-                      self.panel.isVisible, self.controlPanel.isVisible else { return }
-                let captionHere = self.panel.isOnActiveSpace
-                let controlHere = self.controlPanel.isOnActiveSpace
-                guard captionHere != controlHere else { return }
-                let stray = captionHere ? self.controlPanel! : self.panel!
-                self.bringToActiveSpace([stray]) { self.showPanels() }
-                self.log.info("桌面切換：把\(self.describe(stray))搬到目前的桌面")
             }
         }
     }
 
     // MARK: - 釘選模式：主桌面＋全螢幕
 
-    /// 釘選時字幕要蓋在全螢幕影片上（全螢幕是另開的桌面），所以視窗設成 .canJoinAllSpaces；
-    /// 但使用者不要它在一般桌面之間跟著跑，也不要出現在別的全螢幕 app（例如全螢幕的 Claude）上。
-    /// 系統沒有這種設定，只好自己決定顯示與否：主桌面、以及從主桌面進入的全螢幕才顯示。
+    /// 釘選時的規則：字幕待在主桌面，另外跟進「從主桌面直接進入的全螢幕」（例如影片切全螢幕），
+    /// 但不出現在其他一般桌面、也不出現在原本就開著的全螢幕 app（例如全螢幕的 Claude）上。
+    /// 系統沒有這種設定。做法：平常是只待一個桌面的一般行為（.managed），切到別的桌面時
+    /// 系統自然不帶著它、不會閃；只有在跟隨的全螢幕裡，才暫時改成跨所有桌面讓它出現。
+    /// （曾經一直設成跨所有桌面、到別的桌面再收起來：切換動畫中字幕會跟著滑過去，閃一下才消失。）
     private func spaceDidChange() {
         let active = Spaces.active
-        let all = Spaces.all()
-        if let active, let all {
+        if let active, let all = Spaces.all() {
             let ids = Set(all.map(\.id))
             let isFullScreen = all.first { $0.id == active }?.isFullScreen ?? false
             // 從主桌面切過來、而且是剛出現的全螢幕桌面：就是在主桌面上把影片切成全螢幕。
@@ -647,10 +637,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             companionSpaces.formIntersection(ids)
             knownSpaces = ids
-            // 啟動時在全螢幕桌面上、還沒有主桌面：第一個到達的一般桌面就是主桌面。
-            if homeSpace == nil, !isFullScreen {
-                homeSpace = active
-                log.info("釘選：主桌面 = \(active)")
+            if overlay.pinnedOnTop && !isFullScreen && active != homeSpace {
+                let shown = isCollapsed ? iconPanel! : panel!
+                if homeSpace == nil {
+                    // 啟動時在全螢幕桌面上、還沒有主桌面：第一個到達的一般桌面就是主桌面。
+                    // 視窗是在那個全螢幕上建立的，要搬過來。
+                    lastActiveSpace = active
+                    moveToCurrentSpace()
+                    return
+                } else if !joinedAllSpaces && !hiddenOffHome && shown.isVisible && shown.isOnActiveSpace {
+                    // 字幕被拖到這個桌面（指揮中心或拖到畫面邊緣）：這裡就是新的主桌面。
+                    homeSpace = active
+                    log.info("釘選：字幕被搬到桌面 \(active)，改為主桌面")
+                }
             }
         }
         lastActiveSpace = active
@@ -658,38 +657,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updatePinnedVisibility() {
-        guard overlay.pinnedOnTop else { return }
-        // 拿不到桌面資訊（私有 API 失效）時退回每個桌面都顯示。
-        let show: Bool
-        if let active = Spaces.active, let homeSpace {
-            show = active == homeSpace || companionSpaces.contains(active)
-        } else {
-            show = true
-        }
-        if show && hiddenOffHome {
-            hiddenOffHome = false
-            if isCollapsed { iconPanel.orderFrontRegardless() } else { showPanels() }
-            if overlay.settingsVisible {
-                settingsPanel.orderFrontRegardless()
-                attachSettingsPanel()
-            }
-            log.info("釘選：顯示字幕（桌面 \(Spaces.active.map(String.init) ?? "?")）")
-        } else if !show && !hiddenOffHome {
-            hiddenOffHome = true
-            showTooltip(nil)
-            detachControlPanel()
-            for window in [panel, controlPanel, iconPanel, settingsPanel] as [NSWindow] {
-                window.orderOut(nil)
-            }
-            log.info("釘選：收起字幕（桌面 \(Spaces.active.map(String.init) ?? "?")）")
+        // 拿不到桌面資訊（私有 API 失效）時什麼都不做：維持只待一個桌面的一般行為。
+        guard overlay.pinnedOnTop, let active = Spaces.active else { return }
+        if homeSpace == nil || active == homeSpace {
+            // 回到主桌面：改回只待一個桌面，視窗就留在這裡。
+            setJoinAllSpaces(false)
+            if hiddenOffHome { revealOverlay() }
+        } else if companionSpaces.contains(active) {
+            setJoinAllSpaces(true)
+            revealOverlay()
+            log.info("釘選：在跟隨的全螢幕顯示字幕（桌面 \(active)）")
+        } else if joinedAllSpaces && !hiddenOffHome {
+            // 從跟隨的全螢幕直接切到其他桌面：跨桌面的視窗會跟過來，只好收起來（這個情況仍會閃一下）。
+            concealOverlay()
+            log.info("釘選：收起字幕（桌面 \(active)）")
         }
     }
 
-    /// 把主桌面設成目前的桌面。若目前是全螢幕桌面，則是讓字幕也出現在這個全螢幕上，
-    /// 主桌面不變（全螢幕結束後桌面就消失了，不適合當主桌面）。
+    private func setJoinAllSpaces(_ join: Bool) {
+        guard join != joinedAllSpaces else { return }
+        joinedAllSpaces = join
+        for window in [panel, controlPanel, iconPanel, settingsPanel] as [NSWindow] {
+            window.collectionBehavior = join ? [.canJoinAllSpaces, .fullScreenAuxiliary] : windowBehavior
+        }
+    }
+
+    private func revealOverlay() {
+        hiddenOffHome = false
+        if isCollapsed { iconPanel.orderFrontRegardless() } else { showPanels() }
+        if overlay.settingsVisible {
+            settingsPanel.orderFrontRegardless()
+            attachSettingsPanel()
+        }
+    }
+
+    private func concealOverlay() {
+        hiddenOffHome = true
+        showTooltip(nil)
+        detachControlPanel()
+        for window in [panel, controlPanel, iconPanel, settingsPanel] as [NSWindow] {
+            window.orderOut(nil)
+        }
+    }
+
     /// userInitiated：使用者按「搬到目前的桌面」或點 Dock 叫字幕。啟動、切換釘選時是 false——
     /// 這時若剛好在別的全螢幕 app 上（例如重新安裝時停在全螢幕的 Claude），不該把它當成字幕的家，
-    /// 先不設主桌面（不設時每個桌面都顯示），等第一次到一般桌面再定。
+    /// 先不設主桌面，等第一次到一般桌面再定。
+    /// 在全螢幕上由使用者叫的，則是讓字幕也跟進這個全螢幕，主桌面不變。
     private func setHomeToActiveSpace(userInitiated: Bool = true) {
         let active = Spaces.active
         knownSpaces = Set(Spaces.all()?.map(\.id) ?? [])
@@ -724,8 +738,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 重新排出來還是回到原桌面。改成暫時加入所有桌面（此時它也在目前桌面），排到前面後
     /// 再改回 .managed，視窗就留在當下這個桌面。改回要等一下，讓視窗伺服器先套用前一個設定。
     private func bringToActiveSpace(_ windows: [NSWindow], order: () -> Void) {
-        // 釘選時視窗本來就在每個桌面，直接排出來就好。
-        if overlay.pinnedOnTop { order(); return }
         for window in windows {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         }
@@ -740,18 +752,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 把整組視窗搬到目前的桌面。指揮中心拖不方便、或忘了字幕在哪個桌面時用。
     @objc private func moveToCurrentSpace() {
         if overlay.pinnedOnTop {
-            // 釘選時視窗本來就在每個桌面，搬的是「主桌面」。
+            // 釘選：目前桌面變成主桌面（在全螢幕上則是讓字幕跟進這個全螢幕）。
             setHomeToActiveSpace()
-            updatePinnedVisibility()
-            return
+            if let active = Spaces.active, companionSpaces.contains(active) {
+                updatePinnedVisibility()
+                return
+            }
+            setJoinAllSpaces(false)
+            hiddenOffHome = false
         }
         if isCollapsed {
             bringToActiveSpace([iconPanel]) { self.iconPanel.orderFrontRegardless() }
         } else {
             bringToActiveSpace([panel, controlPanel]) { self.showPanels() }
         }
-        if settingsPanel.isVisible {
-            bringToActiveSpace([settingsPanel]) { self.settingsPanel.orderFrontRegardless() }
+        // 看 settingsVisible 而不是 isVisible：釘選時在別的桌面被收起來的設定視窗也要一起搬。
+        if overlay.settingsVisible {
+            bringToActiveSpace([settingsPanel]) {
+                self.settingsPanel.orderFrontRegardless()
+                self.attachSettingsPanel()
+            }
         }
         log.info("搬到目前的桌面")
     }
@@ -863,8 +883,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         describePanel("選單「顯示字幕視窗」之前")
         // 釘選而且在別的桌面被收起來時，使用者在這裡叫字幕，就把這裡當成新的主桌面。
         if overlay.pinnedOnTop && hiddenOffHome {
-            setHomeToActiveSpace()
-            updatePinnedVisibility()
+            // 在收起字幕的桌面叫字幕：把字幕搬來這裡。
+            moveToCurrentSpace()
+            return
         }
         if isCollapsed { expand() } else { showPanels() }
         describePanel("之後")
