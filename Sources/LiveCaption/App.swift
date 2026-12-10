@@ -51,6 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var iconDragOrigin: NSPoint?
     /// 輪詢游標位置，決定字幕要不要退淡。
     private var pointerTimer: Timer?
+    /// 沒釘選時，字幕在目前桌面上是否沒被其他 app 蓋住。離開桌面前最後一次的取樣，
+    /// 切回來時據此決定要不要排回前面。
+    private var captionWasOnTop = true
+    /// 剛切換桌面的時間。切換動畫期間其他 app 的視窗會先浮上來，這段時間不取樣，
+    /// 免得把「暫時被蓋住」記成使用者讓它在下層。
+    private var lastSpaceChange = Date.distantPast
+    private var stackTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let defaults = UserDefaults.standard
@@ -409,6 +416,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
+
+        let stack = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sampleCaptionStacking() }
+        }
+        RunLoop.main.add(stack, forMode: .common)
+        stackTimer = stack
+    }
+
+    /// 記下字幕現在有沒有被其他 app 的視窗蓋住。只在字幕位於目前桌面時取樣，
+    /// 這樣離開桌面後，值就停在離開前的狀態。
+    private func sampleCaptionStacking() {
+        guard !overlay.pinnedOnTop, !isCollapsed, panel.isVisible, panel.isOnActiveSpace,
+              Date().timeIntervalSince(lastSpaceChange) > 1.5 else { return }
+        captionWasOnTop = !isCoveredByOtherApps(panel)
+    }
+
+    /// 用 CGWindowList 找排在這個視窗之上、而且跟它重疊的其他 app 一般層級視窗。
+    /// 只讀位置、層級、pid，不需要螢幕錄製權限。
+    private func isCoveredByOtherApps(_ window: NSWindow) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenAboveWindow, .excludeDesktopElements],
+            CGWindowID(window.windowNumber)
+        ) as? [[String: Any]],
+              let primaryHeight = NSScreen.screens.first?.frame.height else { return false }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let frame = window.frame
+        return list.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? Int32) != myPID,
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict) else { return false }
+            // CG 座標原點在主螢幕左上、往下長；換成 AppKit 的左下原點。
+            let rect = NSRect(x: bounds.minX, y: primaryHeight - bounds.maxY,
+                              width: bounds.width, height: bounds.height)
+            return rect.intersects(frame)
+        }
     }
 
     private func updatePointerInside() {
@@ -505,6 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, !self.overlay.pinnedOnTop, !self.isCollapsed,
                       window === self.panel || window === self.controlPanel else { return }
                 self.showPanels()
+                self.captionWasOnTop = true
             }
             return event
         }
@@ -518,7 +563,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.isCollapsed,
+                guard let self else { return }
+                self.lastSpaceChange = Date()
+                self.restoreStackingAfterSpaceChange()
+                guard !self.isCollapsed,
                       self.panel.isVisible, self.controlPanel.isVisible else { return }
                 let captionHere = self.panel.isOnActiveSpace
                 let controlHere = self.controlPanel.isOnActiveSpace
@@ -529,6 +577,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.log.info("桌面切換：把\(self.describe(stray))搬到目前的桌面")
             }
         }
+    }
+
+    /// 沒釘選時，切回桌面後系統會把作用中 app 的視窗疊到最上面，
+    /// 而本 app 永遠不是作用中的，字幕就掉到下層。離開前字幕在最上層的話，排回前面。
+    /// 系統的重排可能在通知之後才發生，所以稍後再排一次。
+    private func restoreStackingAfterSpaceChange() {
+        guard !overlay.pinnedOnTop, !isCollapsed, captionWasOnTop,
+              panel.isVisible, panel.isOnActiveSpace else { return }
+        showPanels()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.panel.isOnActiveSpace else { return }
+            self.showPanels()
+        }
+        log.info("切回桌面：字幕排回最上層")
     }
 
     /// 把整組視窗搬到目前的桌面。指揮中心拖不方便、或忘了字幕在哪個桌面時用。
