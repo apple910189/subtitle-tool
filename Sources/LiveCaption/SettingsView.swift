@@ -51,6 +51,10 @@ struct SettingsView: View {
                     .fixedSize()
                 }
                 note("在任何 app（包括全螢幕影片）都有效。隱藏時連小圖標都不留，再按一次就叫到目前的桌面。")
+                if overlay.toggleShortcut == .option {
+                    // 使用者實測：Claude 桌面 app 預設也用連按兩下 ⌥，兩邊會一起觸發。
+                    note("注意：Claude 等 app 也用連按兩下 ⌥ 當快捷鍵，會一起觸發。")
+                }
             }
 
             section("一般") {

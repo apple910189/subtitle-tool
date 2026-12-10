@@ -45,11 +45,20 @@ final class DoubleTapDetector {
     private let maxInterval: TimeInterval = 0.45
 
     private let onDoubleTap: () -> Void
-    /// 要偵測哪個修飾鍵；.off 時輪詢照跑但什麼都不做（成本只是讀一個整數）。
+    /// 要偵測哪個修飾鍵；.off 時停止輪詢、放掉防 App Nap 的 activity。
     var shortcut: ToggleShortcut = .command {
-        didSet { pressedAt = nil; lastTapAt = nil }
+        didSet {
+            pressedAt = nil
+            lastTapAt = nil
+            if shortcut == .off { stop() } else { start() }
+        }
     }
     private var timer: Timer?
+    /// 防止 App Nap 的 activity。實測（v0.1.45）：在全螢幕影片上、或字幕被快捷鍵藏起來時，
+    /// app 沒有任何看得到的視窗，系統讓它進入 App Nap，計時器被延到好幾秒才跑一次，
+    /// 連按兩下完全抓不到，記錄檔裡一分多鐘沒有任何「快捷鍵」紀錄。
+    /// 用 .userInitiatedAllowingIdleSystemSleep：不准 nap，但不妨礙系統閒置睡眠。
+    private var activity: NSObjectProtocol?
     /// 這一次修飾鍵按下的時間；nil 表示沒按著。（以下註解以 ⌘ 為例，其他修飾鍵同理。）
     private var pressedAt: TimeInterval?
     /// 這一次按著 ⌘ 的過程中，有沒有混進其他修飾鍵（⌘⇧、⌘⌥ 之類的組合不算）。
@@ -62,13 +71,26 @@ final class DoubleTapDetector {
     }
 
     func start() {
-        guard timer == nil else { return }
+        guard timer == nil, shortcut != .off else { return }
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "偵測連按兩下修飾鍵（隱藏／顯示字幕）"
+        )
         let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        // 不給容許誤差：系統會為了省電把計時器合併延後，延太多就抓不到快速的點按。
+        timer.tolerance = 0
         // .common：選單打開、拖曳中也要繼續偵測。
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    private func stop() {
+        timer?.invalidate()
+        timer = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
     }
 
     private func poll() {
