@@ -43,18 +43,32 @@ struct SettingsView: View {
             section("快捷鍵") {
                 HStack(spacing: 8) {
                     Text("隱藏／顯示")
-                    Picker("", selection: $overlay.toggleShortcut) {
-                        ForEach(ToggleShortcut.allCases) { Text($0.label).tag($0) }
+                    Text(overlay.isRecordingShortcut ? "請按下快捷鍵…" : overlay.toggleShortcut.label)
+                        .foregroundStyle(overlay.isRecordingShortcut ? .secondary : .primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .frame(minWidth: 120, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(overlay.isRecordingShortcut ? Color.accentColor : .secondary.opacity(0.5)))
+                    Spacer()
+                    Button(overlay.isRecordingShortcut ? "取消" : "錄製") {
+                        overlay.isRecordingShortcut.toggle()
                     }
-                    .labelsHidden()
                     .controlSize(.small)
-                    .fixedSize()
+                    Button("清除") { overlay.toggleShortcut = .off }
+                        .controlSize(.small)
+                        .disabled(overlay.toggleShortcut.kind == .off || overlay.isRecordingShortcut)
                 }
-                note("在任何 app（包括全螢幕影片）都有效。隱藏時連小圖標都不留，再按一次就叫到目前的桌面。")
-                if overlay.toggleShortcut == .option {
+                if overlay.shortcutRegistrationFailed && !overlay.isRecordingShortcut {
+                    note("這組快捷鍵已被其他 app 或系統佔用，請換一組。")
+                        .foregroundStyle(.red)
+                }
+                if overlay.toggleShortcut.kind == .doubleTap
+                    && overlay.toggleShortcut.flags == .maskAlternate {
                     // 使用者實測：Claude 桌面 app 預設也用連按兩下 ⌥，兩邊會一起觸發。
                     note("注意：Claude 等 app 也用連按兩下 ⌥ 當快捷鍵，會一起觸發。")
                 }
+                note("可錄三種：修飾鍵＋按鍵（如 ⌃H）、幾個修飾鍵一起按再放開（如 ⌃⌥）、同一個修飾鍵連按兩下（如 ⌘⌘）。esc 取消。在任何 app（包括全螢幕影片）都有效；隱藏時連小圖標都不留。")
             }
 
             section("一般") {

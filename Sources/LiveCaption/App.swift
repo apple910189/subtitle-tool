@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
 
@@ -66,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 使用者用快捷鍵把字幕整個藏起來（連小圖標都不留）。這段期間任何自動顯示
     /// （切回主桌面、切換釘選）都不能把它叫出來，只有快捷鍵或使用者從選單／Dock 叫才會恢復。
     private var hiddenByShortcut = false
-    private var shortcutDetector: DoubleTapDetector!
+    private var shortcuts: ShortcutManager!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let defaults = UserDefaults.standard
@@ -502,8 +503,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 : (chars == "c" || event.keyCode == 8) ? "c"
                 : (chars == "a" || event.keyCode == 0) ? "a"
                 : chars
+            let keyCode = event.keyCode
+            let rawChars = event.charactersIgnoringModifiers
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self else { return false }
+                // 錄製快捷鍵時，按鍵全部交給錄製，⌘C 也是可以錄的組合。
+                if self.handleRecordingKey(keyCode: keyCode, flags: flags, characters: rawChars) {
+                    return true
+                }
                 guard flags == .command, key == "c" || key == "a" else { return false }
                 // 直接送給字幕面板的第一回應者，沿著 responder chain 找得到 copy: 的人。
                 // 不用 sendAction(to: nil)：那要求字幕面板此刻正是 key window，記錄顯示不一定成立。
@@ -546,13 +553,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 快捷鍵隱藏／顯示
 
     private func installToggleShortcut() {
-        shortcutDetector = DoubleTapDetector { [weak self] in self?.toggleByShortcut() }
-        shortcutDetector.shortcut = overlay.toggleShortcut
+        shortcuts = ShortcutManager { [weak self] in self?.toggleByShortcut() }
+        applyShortcut(overlay.toggleShortcut)
         overlay.onToggleShortcutChange = { [weak self] shortcut in
-            self?.shortcutDetector.shortcut = shortcut
-            self?.log.info("隱藏／顯示快捷鍵 = \(shortcut.label)")
+            self?.applyShortcut(shortcut)
         }
-        shortcutDetector.start()
+        overlay.onRecordingChange = { [weak self] recording in
+            self?.setRecordingShortcut(recording)
+        }
+        // 錄到修飾鍵手勢（⌃⌥ 一起按、⌘ 連按兩下）。修飾鍵＋一般鍵由 handleRecordingKey 收。
+        shortcuts.onRecorded = { [weak self] shortcut in
+            guard let self else { return }
+            self.overlay.toggleShortcut = shortcut
+            self.overlay.isRecordingShortcut = false
+        }
+    }
+
+    private func applyShortcut(_ shortcut: ToggleShortcut) {
+        shortcuts.shortcut = shortcut
+        overlay.shortcutRegistrationFailed = shortcuts.lastRegistrationFailed
+        log.info("隱藏／顯示快捷鍵 = \(shortcut.label)\(shortcuts.lastRegistrationFailed ? "（註冊失敗，已被佔用）" : "")")
+    }
+
+    /// 開始／結束錄製。錄「修飾鍵＋一般鍵」要收得到按鍵，設定視窗得暫時成為 key window；
+    /// 它是 nonactivatingPanel，成為 key 也不會讓 app 變成作用中、影片不會失焦（字幕面板的 ⌘C 同一招）。
+    private func setRecordingShortcut(_ recording: Bool) {
+        shortcuts.isRecording = recording
+        if recording {
+            settingsPanel.makeKey()
+            log.info("開始錄製快捷鍵")
+        } else {
+            overlay.shortcutRegistrationFailed = shortcuts.lastRegistrationFailed
+            releaseSettingsKeyboard()
+        }
+    }
+
+    /// 錄完把鍵盤還給影片播放器，不然空白鍵會一直送到設定視窗。
+    /// 沒有交出 key 的公開 API，跟 releaseKeyboard 一樣收起再放回去。一般視窗模式下 app 本來就是作用中的，不用還。
+    private func releaseSettingsKeyboard() {
+        guard overlay.pinnedOnTop, settingsPanel.isKeyWindow else { return }
+        detachSettingsPanel()
+        settingsPanel.orderOut(nil)
+        settingsPanel.orderFrontRegardless()
+        attachSettingsPanel()
+    }
+
+    /// 錄製中按下的鍵。回傳 true 表示吃掉這個事件。
+    /// esc 單按是取消；一般鍵至少要配 ⌘⌥⌃ 其中一個，只配 ⇧ 或不配的話打字時會一直誤觸。
+    private func handleRecordingKey(keyCode: UInt16, flags: NSEvent.ModifierFlags, characters: String?) -> Bool {
+        guard overlay.isRecordingShortcut else { return false }
+        let mods = flags.intersection([.command, .option, .control, .shift])
+        if keyCode == UInt16(kVK_Escape) && mods.isEmpty {
+            overlay.isRecordingShortcut = false
+            return true
+        }
+        guard !mods.intersection([.command, .option, .control]).isEmpty else {
+            NSSound.beep()
+            return true
+        }
+        var cg: CGEventFlags = []
+        if mods.contains(.command) { cg.insert(.maskCommand) }
+        if mods.contains(.option) { cg.insert(.maskAlternate) }
+        if mods.contains(.control) { cg.insert(.maskControl) }
+        if mods.contains(.shift) { cg.insert(.maskShift) }
+        overlay.toggleShortcut = ToggleShortcut(
+            kind: .key, modifiers: cg.rawValue, keyCode: keyCode,
+            keyName: ToggleShortcut.keyName(keyCode: keyCode, characters: characters)
+        )
+        overlay.isRecordingShortcut = false
+        return true
     }
 
     /// 快捷鍵：眼前看得到字幕（或小圖標）就整個藏起來，看不到就叫到目前的桌面。
@@ -1066,6 +1135,7 @@ extension AppDelegate: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             if (notification.object as? NSPanel) === settingsPanel {
+                overlay.isRecordingShortcut = false
                 detachSettingsPanel()
                 overlay.settingsVisible = false
             }
@@ -1094,14 +1164,26 @@ final class OverlayState {
     /// 視窗層級是 AppKit 的事，由 AppDelegate 接手。
     @ObservationIgnored var onPinnedChange: ((Bool) -> Void)?
 
-    /// 隱藏／顯示字幕的快捷鍵（連按兩下哪個修飾鍵）。
+    /// 隱藏／顯示字幕的快捷鍵。存成 JSON。
     var toggleShortcut: ToggleShortcut {
         didSet {
-            UserDefaults.standard.set(toggleShortcut.rawValue, forKey: Keys.toggleShortcut)
+            if let data = try? JSONEncoder().encode(toggleShortcut) {
+                UserDefaults.standard.set(data, forKey: Keys.toggleShortcutV2)
+            }
             onToggleShortcutChange?(toggleShortcut)
         }
     }
     @ObservationIgnored var onToggleShortcutChange: ((ToggleShortcut) -> Void)?
+    /// 設定視窗正在錄製快捷鍵。
+    var isRecordingShortcut = false {
+        didSet {
+            guard isRecordingShortcut != oldValue else { return }
+            onRecordingChange?(isRecordingShortcut)
+        }
+    }
+    @ObservationIgnored var onRecordingChange: ((Bool) -> Void)?
+    /// 修飾鍵＋一般鍵的組合被別的 app 或系統佔用、註冊失敗。
+    var shortcutRegistrationFailed = false
 
     static let defaultBackgroundOpacity = 0.78
     static let defaultTextOpacity = 1.0
@@ -1145,7 +1227,9 @@ final class OverlayState {
         static let fontSize = "captionFontSize"
         static let fadedBackground = "fadedBackgroundOpacity"
         static let fadedText = "fadedTextOpacity"
+        /// v0.1.45–0.1.47 的舊格式（只有「連按兩下哪個修飾鍵」的字串），讀進來轉換。
         static let toggleShortcut = "toggleShortcut"
+        static let toggleShortcutV2 = "toggleShortcutV2"
     }
 
     init() {
@@ -1164,8 +1248,10 @@ final class OverlayState {
             ?? Self.defaultFadedBackgroundOpacity
         fadedTextOpacity = defaults.object(forKey: Keys.fadedText) as? Double
             ?? Self.defaultFadedTextOpacity
-        toggleShortcut = defaults.string(forKey: Keys.toggleShortcut)
-            .flatMap(ToggleShortcut.init(rawValue:)) ?? .command
+        toggleShortcut = defaults.data(forKey: Keys.toggleShortcutV2)
+            .flatMap { try? JSONDecoder().decode(ToggleShortcut.self, from: $0) }
+            ?? defaults.string(forKey: Keys.toggleShortcut).flatMap(ToggleShortcut.migrate)
+            ?? .standard
     }
 
     /// 游標是否在字幕或控制面板上。由 AppDelegate 輪詢游標位置更新，不存檔。
