@@ -133,6 +133,10 @@ struct ControlPanelView: View {
             opacitySlider("字幕背景", value: $overlay.backgroundOpacity, range: 0...1)
             opacitySlider("字幕文字", value: $overlay.textOpacity, range: 0.2...1)
             opacitySlider("控制面板", value: $overlay.controlOpacity, range: 0.3...1)
+            // 不用 .help：nonactivatingPanel 不會顯示系統 tooltip，文字直接寫清楚。
+            Toggle("游標離開時變淡", isOn: $overlay.fadeWhenPointerAway)
+                .toggleStyle(.checkbox)
+                .fixedSize()
             Spacer(minLength: 8)
             Button("重設") { overlay.resetOpacity() }
                 .buttonStyle(.plain)
@@ -321,7 +325,8 @@ struct WindowDragArea: NSViewRepresentable {
     }
 }
 
-/// 縮小後的小圖標：半透明，滑鼠移上去變清楚；拖曳可移動，點一下恢復。
+/// 縮小後的小圖標：橘色底，壓在影片上也一眼找得到；滑鼠移上去變全亮。
+/// 拖曳可移動，點一下恢復。
 struct CollapsedIconView: View {
     var onBegin: () -> Void
     var onDrag: (CGSize) -> Void
@@ -334,9 +339,12 @@ struct CollapsedIconView: View {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 40, height: 40)
-            .background(.black.opacity(0.75), in: .circle)
-            .overlay(Circle().stroke(.white.opacity(0.25)))
-            .opacity(hovered ? 1 : 0.45)
+            // 原本是半透明黑底，深色畫面上幾乎看不到、縮小後找不回來。
+            // 改用飽和的橘色加白框，跟字幕譯文的暖黃同一色系。
+            .background(Color(red: 1.0, green: 0.48, blue: 0.1), in: .circle)
+            .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+            .opacity(hovered ? 1 : 0.85)
             .animation(.easeOut(duration: 0.15), value: hovered)
             .overlay { WindowDragArea(onBegin: onBegin, onDrag: onDrag, onClick: onClick) }
             .onHover { hovered = $0 }

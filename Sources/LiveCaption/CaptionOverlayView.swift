@@ -35,10 +35,15 @@ struct CaptionOverlayView: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 2)
+        // 回報內容高度，AppDelegate 判斷游標是否碰到字幕時只算有內容的部分。
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            overlay.captionContentHeight = height
+        }
         // 沒有 Spacer：VStack 取自然高度，外層 frame 把它推到底部。
         // 當初那個 Spacer 的擴展優先於 Text 換行，才害長句被截斷。
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(.easeOut(duration: 0.15), value: controller.lines.count)
+        .animation(.easeInOut(duration: 0.25), value: overlay.pointerInside)
         // 語言包沒下載時，這個 modifier 會讓系統跳出下載提示。
         // 這個 closure 會一直跑到字幕停止：session 不能帶出去用，
         // 所以翻譯迴圈本身就住在這裡面。
@@ -94,12 +99,12 @@ struct CaptionOverlayView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .opacity(overlay.textOpacity)
+        .opacity(overlay.displayedTextOpacity)
         .textSelection(.enabled)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.black.opacity(overlay.backgroundOpacity), in: .rect(cornerRadius: 11))
+        .background(.black.opacity(overlay.displayedBackgroundOpacity), in: .rect(cornerRadius: 11))
         // ⌘C 在這裡行不通：nonactivatingPanel 不能成為 key window，
         // 所以收不到選單的複製指令——而讓它能成為 key window 就會把
         // 正在看的影片焦點搶走，那正是這個 panel 要避免的事。

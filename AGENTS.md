@@ -43,6 +43,7 @@
 - **視窗大小：** `NSHostingView.sizingOptions = []`，不要讓 SwiftUI 驅動視窗大小。曾經把視窗撐到 2712 點高、跑出螢幕。字幕視窗固定高度，控制面板的高度由內容回報後再由 AppDelegate 設定（底邊不動、往上長）。
 - **翻譯：** `.translationTask` 必須掛在一直存在的 view 上（目前在 `CaptionOverlayView`）。翻譯迴圈就住在那個 closure 裡。
 - **共用狀態：** 穿透、透明度（字幕背景、字幕文字、控制面板）都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
+- **游標退淡：** 設定列的「游標離開時變淡」打開時（`fadeWhenPointerAway`，預設開、存 `UserDefaults`），游標不在字幕內容或控制面板上時，字幕背景變全透明、文字退到 20%（`displayed*Opacity`）。偵測靠 `AppDelegate` 每 0.1 秒輪詢 `NSEvent.mouseLocation`，不能用 `onHover`——字幕開了穿透就收不到滑鼠事件。字幕視窗上半部的透明空白不算，只算 `captionContentHeight` 那一段。
 
 ## 溝通
 

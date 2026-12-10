@@ -37,12 +37,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dragOrigin: NSPoint?
     /// 開始拖曳時小圖標的位置。
     private var iconDragOrigin: NSPoint?
+    /// 輪詢游標位置，決定字幕要不要退淡。
+    private var pointerTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makePanels()
         makeStatusItem()
         positionPanel()
         showPanels()
+        startPointerTracking()
         log.info("啟動完成 \(AppVersion.display)，記錄檔：\(LogFile.shared.path)")
         describePanel("啟動後")
     }
@@ -277,6 +280,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// 游標碰到字幕或控制面板時顯示正常明暗度，離開就退淡。
+    /// 用輪詢而不是 onHover / tracking area：字幕開了滑鼠穿透後收不到任何滑鼠事件，
+    /// 而且非作用中 App 也收不到 mouseMoved。每秒 10 次只是比對幾個矩形，成本可忽略。
+    private func startPointerTracking() {
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updatePointerInside() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pointerTimer = timer
+    }
+
+    private func updatePointerInside() {
+        let mouse = NSEvent.mouseLocation
+        var inside = false
+        if !isCollapsed && controlPanel.isVisible {
+            // 字幕視窗固定 400 點高、內容貼底，只算有字幕的那一段。
+            let frame = panel.frame
+            let height = min(overlay.captionContentHeight, frame.height)
+            let caption = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: height)
+            inside = caption.contains(mouse) || controlPanel.frame.contains(mouse)
+        }
+        if inside != overlay.pointerInside {
+            overlay.pointerInside = inside
+        }
+    }
+
     /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
     private func updateStatusIcon() {
         let through = overlay.clickThrough
@@ -440,6 +469,7 @@ final class OverlayState {
         static let background = "captionBackgroundOpacity"
         static let text = "captionTextOpacity"
         static let control = "controlPanelOpacity"
+        static let fade = "fadeWhenPointerAway"
     }
 
     init() {
@@ -450,6 +480,33 @@ final class OverlayState {
             ?? Self.defaultTextOpacity
         controlOpacity = defaults.object(forKey: Keys.control) as? Double
             ?? Self.defaultControlOpacity
+        fadeWhenPointerAway = defaults.object(forKey: Keys.fade) as? Bool ?? true
+    }
+
+    /// 游標是否在字幕或控制面板上。由 AppDelegate 輪詢游標位置更新，不存檔。
+    /// 看影片時游標不在上面，字幕就退到最淡，盡量不擋畫面；
+    /// 游標移過來（要操作或要讀）才回到滑桿設定的明暗度。
+    var pointerInside = true
+    /// 字幕內容實際佔的高度（從字幕視窗底邊往上算）。字幕視窗固定 400 點高，
+    /// 上半部大多是透明的空白，游標經過那裡不該算「碰到 app」。
+    var captionContentHeight: CGFloat = 0
+
+    /// 游標離開時的文字不透明度：沿用滑桿下限，淡但還讀得到。
+    static let idleTextOpacity = 0.2
+
+    /// 「游標離開時退淡」開關。有人看影片時想一直看清楚字幕，所以做成可關。
+    var fadeWhenPointerAway: Bool {
+        didSet { UserDefaults.standard.set(fadeWhenPointerAway, forKey: Keys.fade) }
+    }
+
+    /// 退淡是否正在生效。
+    private var faded: Bool { fadeWhenPointerAway && !pointerInside }
+
+    /// 畫面實際使用的值：游標在 app 上（或關了退淡）時用設定值，
+    /// 否則背景全透明、文字退到下限。
+    var displayedBackgroundOpacity: Double { faded ? 0 : backgroundOpacity }
+    var displayedTextOpacity: Double {
+        faded ? min(textOpacity, Self.idleTextOpacity) : textOpacity
     }
 
     func resetOpacity() {
