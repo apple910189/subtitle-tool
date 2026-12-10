@@ -424,17 +424,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // 先取出單純的值，NSEvent 本身不能跨進 MainActor.assumeIsolated。
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard flags == .command, let key = event.charactersIgnoringModifiers,
-                  key == "c" || key == "a" else { return event }
+            let command = flags.contains(.command)
+            // 不能只看 charactersIgnoringModifiers：注音輸入法下 ⌘C 會變成「⌘ㄏ」（實測記錄），
+            // 所以也比對實體按鍵位置（kVK_ANSI_C = 8、kVK_ANSI_A = 0）。
+            // 字元比對留著，給 Dvorak 這類 C 不在 QWERTY 位置的鍵盤配置。
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            let key: String = !command ? ""
+                : (chars == "c" || event.keyCode == 8) ? "c"
+                : (chars == "a" || event.keyCode == 0) ? "a"
+                : chars
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self, NSApp.keyWindow === self.panel else { return false }
+                guard let self else { return false }
+                guard flags == .command, key == "c" || key == "a" else { return false }
+                // 直接送給字幕面板的第一回應者，沿著 responder chain 找得到 copy: 的人。
+                // 不用 sendAction(to: nil)：那要求字幕面板此刻正是 key window，記錄顯示不一定成立。
                 let action = key == "c" ? #selector(NSText.copy(_:)) : #selector(NSText.selectAll(_:))
-                let handled = NSApp.sendAction(action, to: nil, from: self.panel)
-                self.log.info("⌘\(key)：\(handled ? "已處理" : "沒有對象（可能沒反白）")")
+                let responder = self.panel.firstResponder
+                let handled = responder?.tryToPerform(action, with: self.panel) ?? false
+                self.log.info("⌘\(key)（key window = \(self.describe(NSApp.keyWindow))）：第一回應者 = \(responder.map { String(describing: type(of: $0)) } ?? "nil")，\(handled ? "已處理" : "沒有對象")")
                 return handled
             }
             return handled ? nil : event
         }
+
+        // 診斷：字幕面板什麼時候拿到、失去鍵盤。
+        let center = NotificationCenter.default
+        for (name, label) in [(NSWindow.didBecomeKeyNotification, "取得"),
+                              (NSWindow.didResignKeyNotification, "失去")] {
+            center.addObserver(forName: name, object: panel, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.log.info("字幕面板\(label)鍵盤") }
+            }
+        }
+    }
+
+    private func describe(_ window: NSWindow?) -> String {
+        guard let window else { return "nil" }
+        if window === panel { return "字幕面板" }
+        if window === controlPanel { return "控制面板" }
+        if window === settingsPanel { return "設定" }
+        return String(describing: type(of: window))
     }
 
     /// 字幕面板為了 ⌘C 會在被點時暫時拿走鍵盤；游標一離開 app 就還回去，

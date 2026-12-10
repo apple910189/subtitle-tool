@@ -37,7 +37,7 @@
 - **四個視窗：** 字幕面板（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。控制列右側的隱藏按鈕（👁，取代了原本的 ✕ 關閉）觸發，圖標出現在這顆按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。第四個是設定視窗（`SettingsView`，HUD 樣式的 nonactivatingPanel，`becomesKeyOnlyIfNeeded` 不搶鍵盤），控制列齒輪按鈕開關；新設定加在這裡，不要再塞回控制列。
 - **`nonactivatingPanel`：** 點字幕不能搶走影片的焦點，所以 app 永遠不會變成作用中。後果：
   - 系統 tooltip（`.help`）不會出現，提示要自己畫：`TooltipView` 放在 AppDelegate 的獨立提示浮窗（`ignoresMouseEvents`），由 `showTooltip` 擺在游標上方、用計時器跟著滑鼠走。提示浮窗的 sizingOptions 必須留 `.intrinsicContentSize`，否則 fittingSize 是 0x0、提示看不見；hover 只能用 `onHover`，`onContinuousHover` 靠 mouseMoved，非作用中 App 收不到。
-  - 例外：字幕面板是 `CaptionPanel`（`canBecomeKey = true`），被點時暫時成為 key window，反白後的 ⌘C／⌘A 才收得到（沒有編輯選單，由 `installCopyShortcut()` 的 local key monitor 轉成 `copy:`；覆寫 `performKeyEquivalent` 實測收不到）。游標離開 app 時 `releaseKeyboard()` 用 orderOut＋orderFront 交還鍵盤，空白鍵回到影片播放器。控制面板仍然不能成為 key。
+  - 例外：字幕面板是 `CaptionPanel`（`canBecomeKey = true`），被點時暫時成為 key window，反白後的 ⌘C／⌘A 才收得到（沒有編輯選單，由 `installCopyShortcut()` 的 local key monitor 轉成 `copy:`；覆寫 `performKeyEquivalent` 實測收不到；按鍵要同時比對 keyCode，注音輸入法下 ⌘C 的字元是「ㄏ」）。游標離開 app 時 `releaseKeyboard()` 用 orderOut＋orderFront 交還鍵盤，空白鍵回到影片播放器。控制面板仍然不能成為 key。
   - 自訂 NSView 要 `acceptsFirstMouse` 回傳 `true`，否則第一下點擊會被吃掉。
 - **拖曳：** `isMovableByWindowBackground` 對 `NSHostingView` 無效。拖曳靠 `WindowDragArea` 自己追蹤螢幕座標；給了 `onClick` 時，沒拖動就放開算點擊（小圖標靠這個同時支援拖與點）。字幕面板的拖曳區要放在捲動內容裡（放在 ScrollView 後面會被 NSScrollView 先接走點擊）；拖在字上是選字。
 - **調整大小：** 字幕面板無邊框，上／左／右邊與上角用 `ResizeHandle` 自己追蹤；寬高存在 `captionPanelWidth` / `captionPanelHeight`，控制列寬度跟著字幕面板。
