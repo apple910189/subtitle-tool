@@ -258,12 +258,24 @@ struct WindowDragArea: NSViewRepresentable {
             let offset = CGSize(width: now.x - start.x, height: now.y - start.y)
             if !moved && hypot(offset.width, offset.height) < clickSlop { return }
             moved = true
+            // 超過點擊範圍後交給系統拖曳（performDrag）：自己 setFrameOrigin 的拖法
+            // 碰到畫面邊緣不會切換桌面，系統拖曳才會，跟一般 app 拖標題列一樣。
+            // 控制面板是字幕的子視窗，要拖父視窗，子視窗會跟著走。
+            if let window {
+                let target = window.parent ?? window
+                self.start = nil
+                let before = target.frame.origin
+                target.performDrag(with: event)
+                AppLog("ui").info("系統拖曳：\(before) → \(target.frame.origin)")
+                return
+            }
             onDrag?(offset)
         }
 
         override func mouseUp(with event: NSEvent) {
+            // 系統拖曳過後 start 已清掉；這時就算收到 mouseUp 也不算點擊。
             defer { start = nil }
-            if !moved { onClick?() }
+            if !moved && start != nil { onClick?() }
         }
     }
 }
