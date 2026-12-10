@@ -334,13 +334,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 以控制面板左下角為基準，控制面板在下、字幕緊貼在它上面。
     /// 兩個視窗的位置都只從這裡算，拖曳時才會一起移動、不會錯開。
     private func layout(at origin: NSPoint) {
-        controlPanel.setFrame(
-            NSRect(x: origin.x, y: origin.y, width: captionWidth, height: controlHeight),
-            display: true
-        )
+        // 先搬字幕再搬控制面板：控制面板是字幕的子視窗，搬字幕時它會被一起平移，
+        // 順序反過來的話控制面板會被多移一次。
         panel.setFrame(
             NSRect(x: origin.x, y: origin.y + controlHeight,
                    width: captionWidth, height: captionHeight),
+            display: true
+        )
+        controlPanel.setFrame(
+            NSRect(x: origin.x, y: origin.y, width: captionWidth, height: controlHeight),
             display: true
         )
     }
@@ -357,12 +359,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.orderFrontRegardless()
         // 控制面板後排到前面，重疊時才會蓋在字幕上而不是被蓋住。
         controlPanel.orderFrontRegardless()
+        // 控制面板掛成字幕的子視窗：指揮中心才會把兩者當成同一個視窗，
+        // 拖到別的桌面時一起走，而不是拆成兩塊。滑鼠穿透仍是各視窗自己的設定，不受影響。
+        if controlPanel.parent !== panel {
+            panel.addChildWindow(controlPanel, ordered: .above)
+        }
     }
 
     private func hidePanels() {
         showTooltip(nil)
+        detachControlPanel()
         panel.orderOut(nil)
         controlPanel.orderOut(nil)
+    }
+
+    /// 收起字幕前先拆掉子視窗關係，由 showPanels 重新掛上。
+    /// 不拆的話，父視窗 orderOut 時子視窗的去留由 AppKit 決定，不好掌握。
+    private func detachControlPanel() {
+        if controlPanel.parent === panel { panel.removeChildWindow(controlPanel) }
     }
 
     /// 在滑鼠游標上方顯示提示；nil 收起。
@@ -659,9 +673,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func releaseKeyboard() {
         guard panel.isKeyWindow, !isCollapsed else { return }
+        detachControlPanel()
         panel.orderOut(nil)
-        panel.orderFrontRegardless()
-        controlPanel.orderFrontRegardless()
+        showPanels()
         log.info("字幕面板交還鍵盤")
     }
 
