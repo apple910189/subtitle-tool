@@ -21,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         makeStatusItem()
         positionPanel()
         panel.orderFrontRegardless()
-        log.info("啟動完成，記錄檔：\(LogFile.shared.path)")
+        log.info("啟動完成 \(AppVersion.display)，記錄檔：\(LogFile.shared.path)")
         describePanel("啟動後")
     }
 
@@ -178,6 +178,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(diagnostics)
 
         menu.addItem(.separator())
+        let version = NSMenuItem(title: "即時字幕 \(AppVersion.display)", action: nil, keyEquivalent: "")
+        version.isEnabled = false
+        menu.addItem(version)
+
         let quit = NSMenuItem(title: "結束", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)

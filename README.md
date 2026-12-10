@@ -43,6 +43,10 @@
 
 只想建置不安裝：`./tools/build_app.sh`，產物在 `dist/LiveCaption.app`。
 
+改完程式碼要關掉舊的、開新版：`./tools/restart.sh`（重新打包 → 結束執行中的 app → 開 `dist/LiveCaption.app`）。
+
+版本號存在 `Resources/Info.plist`。`build_app.sh` 發現 `Sources/` 或 `Package.swift` 跟上次打包時不同，就自動把 patch 版本與 build 號加一；目前版本顯示在選單列選單最下方，以及字幕控制列右側。
+
 打包成 `.app` 不是為了好看，有兩個硬性理由：ScreenCaptureKit 需要「螢幕錄製」權限，
 而 TCC 是靠 bundle identifier 加簽名記住授權的，裸執行檔沒有穩定身分，
 不會出現在系統設定的清單裡；另外「登入時自動啟動」(`SMAppService`) 要求 app

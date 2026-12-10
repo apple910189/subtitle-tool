@@ -21,12 +21,22 @@ struct CaptionOverlayView: View {
     @State private var hovering = false
     @State private var showClickThroughHint = false
     @State private var hintTask: Task<Void, Never>?
+    /// 滑鼠正停在哪個控制列按鈕上（用 help 文字當識別）。
+    @State private var hoveredHelp: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if hovering && !clickThrough {
-                controlBar
+            ForEach(controller.lines) { line in
+                captionBubble(original: line.original, translated: line.translated, dimmed: false)
             }
+
+            if !controller.volatileText.isEmpty {
+                captionBubble(original: controller.volatileText, translated: nil, dimmed: true)
+            }
+
+            // 狀態列與控制列固定在最底部：字幕往上長，控制項不會跟著被推走。
+            // 內容超出視窗高度時是頂端被裁掉，底部的控制項永遠看得到。
+            statusRow
 
             // 穿透一開，滑鼠事件全被忽略，控制列再也不會出現。
             // 沒有這則提示的話，使用者等於被鎖在門外而且不知道發生什麼事。
@@ -34,14 +44,8 @@ struct CaptionOverlayView: View {
                 clickThroughHint
             }
 
-            statusRow
-
-            ForEach(controller.lines) { line in
-                captionBubble(original: line.original, translated: line.translated, dimmed: false)
-            }
-
-            if !controller.volatileText.isEmpty {
-                captionBubble(original: controller.volatileText, translated: nil, dimmed: true)
+            if hovering && !clickThrough {
+                controlBar
             }
         }
         .padding(16)
@@ -50,8 +54,12 @@ struct CaptionOverlayView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(.easeOut(duration: 0.15), value: controller.lines.count)
         .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(.easeOut(duration: 0.1), value: hoveredHelp)
         .animation(.easeOut(duration: 0.2), value: showClickThroughHint)
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            if !inside { hoveredHelp = nil }
+        }
         .onChange(of: clickThrough) { _, isOn in
             hintTask?.cancel()
             guard isOn else {
@@ -78,7 +86,7 @@ struct CaptionOverlayView: View {
     private var controlBar: some View {
         HStack(spacing: 10) {
             button(controller.isRunning ? "stop.fill" : "play.fill",
-                   help: controller.isRunning ? "停止" : "開始") {
+                   help: controller.isRunning ? "停止" : "開始", tipAlignment: .topLeading) {
                 Task { await controller.toggle() }
             }
             button("doc.on.doc", help: "複製畫面上的字幕") {
@@ -92,10 +100,10 @@ struct CaptionOverlayView: View {
                 clickThrough = true
             }
             Spacer()
-            Text("拖曳可移動")
+            Text("\(AppVersion.display) · 拖曳可移動")
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.45))
-            button("xmark", help: "關閉字幕視窗") { onClose() }
+            button("xmark", help: "關閉字幕視窗", tipAlignment: .topTrailing) { onClose() }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -186,15 +194,48 @@ struct CaptionOverlayView: View {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private func button(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// 控制列按鈕。
+    ///
+    /// 提示框是自己畫的，不靠 `.help`：系統 tooltip 只在 App 是作用中時才會出現，
+    /// 而 nonactivatingPanel 正是讓 LiveCaption 永遠不會變成作用中 App 的設計，
+    /// 所以 `.help` 在這裡等於沒有。保留它只是給 VoiceOver 用。
+    private func button(_ systemImage: String, help: String,
+                        tipAlignment: Alignment = .top,
+                        action: @escaping () -> Void) -> some View {
+        let isHovered = hoveredHelp == help
+        return Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
+                .background(.white.opacity(isHovered ? 0.18 : 0), in: .rect(cornerRadius: 5))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(help)
+        .onHover { inside in
+            if inside {
+                hoveredHelp = help
+            } else if hoveredHelp == help {
+                hoveredHelp = nil
+            }
+        }
+        // overlay 不參與排版，提示框出現時字幕和控制列都不會跳動。
+        .overlay(alignment: tipAlignment) {
+            if isHovered {
+                Text(help)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.9), in: .rect(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.2)))
+                    .offset(y: -34)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .zIndex(isHovered ? 1 : 0)
     }
 }

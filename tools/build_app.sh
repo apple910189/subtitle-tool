@@ -11,6 +11,31 @@ CONFIG="${1:-release}"
 BUNDLE_ID="com.samc.livecaption"
 APP="dist/LiveCaption.app"
 
+# 版本遞增：原始碼跟上次打包時不一樣，就把 patch 版本號加一。
+#
+# 版本號只存在 Resources/Info.plist（app 執行時從 bundle 讀出來顯示），
+# 所以這裡改的就是唯一的來源。比對原始碼雜湊而不是每次都加，是為了
+# 沒改東西重新打包時版本號不會亂跳。排序固定用 LC_ALL=C：不同終端機的
+# 語系排出來的檔名順序不同，雜湊就會不同，版本號會白白遞增。
+PLIST="Resources/Info.plist"
+HASH_FILE=".build/.version-source-hash"
+SOURCE_HASH="$(find Sources Package.swift -type f -print0 | LC_ALL=C sort -z \
+    | xargs -0 shasum | shasum | cut -d' ' -f1)"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
+if [ "$(cat "$HASH_FILE" 2>/dev/null || true)" != "$SOURCE_HASH" ]; then
+    IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+    VERSION="$MAJOR.$MINOR.$((PATCH + 1))"
+    BUILD="$((BUILD + 1))"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$PLIST"
+    mkdir -p .build
+    echo "$SOURCE_HASH" > "$HASH_FILE"
+    echo "==> 原始碼有變動，版本遞增為 $VERSION (build $BUILD)"
+else
+    echo "==> 原始碼沒變，沿用版本 $VERSION (build $BUILD)"
+fi
+
 echo "==> swift build -c $CONFIG"
 swift build -c "$CONFIG"
 BIN="$(swift build -c "$CONFIG" --show-bin-path)/LiveCaption"
