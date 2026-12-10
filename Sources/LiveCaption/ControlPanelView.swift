@@ -234,16 +234,16 @@ struct ControlPanelView: View {
         .help(help)
         // 提示交給 AppDelegate 的提示浮窗，跟著滑鼠移動。
         // 不畫在控制面板裡：控制面板視窗只有控制列這麼高，浮出去的部分會被裁掉。
-        .onContinuousHover { phase in
-            switch phase {
-            case .active:
+        // 用 onHover（進出）而不是 onContinuousHover：後者靠 mouseMoved 事件，
+        // 而 App 永遠不是作用中的，系統不會送 mouseMoved 進來，提示就永遠不出現。
+        // 跟著滑鼠走改由 AppDelegate 用計時器讀游標位置。
+        .onHover { inside in
+            if inside {
                 hoveredHelp = help
                 actions.tooltip(help)
-            case .ended:
-                if hoveredHelp == help {
-                    hoveredHelp = nil
-                    actions.tooltip(nil)
-                }
+            } else if hoveredHelp == help {
+                hoveredHelp = nil
+                actions.tooltip(nil)
             }
         }
     }

@@ -36,7 +36,7 @@
 
 - **三個視窗：** 字幕（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。控制列右側的隱藏按鈕（👁，取代了原本的 ✕ 關閉）觸發，圖標出現在這顆按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。
 - **`nonactivatingPanel`：** 點字幕不能搶走影片的焦點，所以 app 永遠不會變成作用中。後果：
-  - 系統 tooltip（`.help`）不會出現，提示要自己畫：`TooltipView` 放在 AppDelegate 的獨立提示浮窗（`ignoresMouseEvents`），由 `showTooltip` 擺在游標上方、跟著滑鼠走。
+  - 系統 tooltip（`.help`）不會出現，提示要自己畫：`TooltipView` 放在 AppDelegate 的獨立提示浮窗（`ignoresMouseEvents`），由 `showTooltip` 擺在游標上方、用計時器跟著滑鼠走。提示浮窗的 sizingOptions 必須留 `.intrinsicContentSize`，否則 fittingSize 是 0x0、提示看不見；hover 只能用 `onHover`，`onContinuousHover` 靠 mouseMoved，非作用中 App 收不到。
   - ⌘C 收不到，複製靠右鍵選單和按鈕。
   - 自訂 NSView 要 `acceptsFirstMouse` 回傳 `true`，否則第一下點擊會被吃掉。
 - **拖曳：** `isMovableByWindowBackground` 對 `NSHostingView` 無效。拖曳靠 `WindowDragArea` 自己追蹤螢幕座標；給了 `onClick` 時，沒拖動就放開算點擊（小圖標靠這個同時支援拖與點）。

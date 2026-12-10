@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 按鈕提示浮窗：獨立視窗才能浮出控制列範圍、跟著滑鼠走。
     private var tooltipPanel: NSPanel!
     private var tooltipHost: NSHostingView<TooltipView>!
+    /// 提示顯示時，每幀把它搬到游標上方。
+    private var tooltipTimer: Timer?
     /// 隱藏按鈕在控制面板內容裡的位置（SwiftUI 座標，左上為原點）。
     private var hideButtonRect: CGRect?
     private let iconSize: CGFloat = 44
@@ -141,7 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 提示框自己不能接滑鼠，否則它蓋到按鈕時會搶走 hover、開始閃爍。
         tooltipPanel.ignoresMouseEvents = true
         tooltipHost = NSHostingView(rootView: TooltipView(text: ""))
-        tooltipHost.sizingOptions = []
+        // 提示框要量自己的大小，必須留著 intrinsicContentSize；
+        // 設成 [] 的話 fittingSize 永遠是 0x0，提示框就是個看不見的空視窗。
+        // 視窗大小仍由 showTooltip 自己設定。
+        tooltipHost.sizingOptions = [.intrinsicContentSize]
         tooltipPanel.contentView = tooltipHost
     }
 
@@ -228,17 +233,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlPanel.orderOut(nil)
     }
 
-    /// 在滑鼠游標上方顯示提示；nil 收起。滑鼠在按鈕上移動時會一直被呼叫，
-    /// 所以提示會跟著游標走。
+    /// 在滑鼠游標上方顯示提示；nil 收起。
+    /// 顯示期間用計時器追游標位置：App 不是作用中的，收不到 mouseMoved。
     private func showTooltip(_ text: String?) {
         guard let text else {
+            tooltipTimer?.invalidate()
+            tooltipTimer = nil
             tooltipPanel.orderOut(nil)
             return
         }
         if tooltipHost.rootView.text != text {
             tooltipHost.rootView = TooltipView(text: text)
         }
+        tooltipHost.layoutSubtreeIfNeeded()
         let size = tooltipHost.fittingSize
+        tooltipPanel.setContentSize(size)
+        moveTooltipToMouse()
+        tooltipPanel.orderFrontRegardless()
+
+        if tooltipTimer == nil {
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.moveTooltipToMouse() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            tooltipTimer = timer
+        }
+    }
+
+    private func moveTooltipToMouse() {
+        let size = tooltipPanel.frame.size
         let mouse = NSEvent.mouseLocation
         var origin = NSPoint(x: mouse.x - size.width / 2, y: mouse.y + 16)
         // 別讓提示跑出螢幕：左右夾住，上面放不下就改放游標下方。
@@ -249,8 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 origin.y = mouse.y - 24 - size.height
             }
         }
-        tooltipPanel.setFrame(NSRect(origin: origin, size: size), display: true)
-        tooltipPanel.orderFrontRegardless()
+        if origin != tooltipPanel.frame.origin {
+            tooltipPanel.setFrameOrigin(origin)
+        }
     }
 
     /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
