@@ -83,11 +83,29 @@ App 只待在**選單列**（`captions.bubble` 圖示），不佔 Dock，也不�
 ### 逐字稿
 
 每次開始字幕都會在 `~/Documents/LiveCaption/` 建一份
-`逐字稿-日期-時間.txt`，記下整場的原文與譯文，含時間碼：
+`逐字稿-日期-時間.txt`，記下整場的原文與譯文。不含時間碼，辨識片段會接成
+連續文字，再依內容分段（有譯文時，原文段落後面緊接該段譯文）：
 
 ```
-[00:00:03] Welcome back to the show.
-           歡迎回到節目中。
+Welcome back to the show. Today we're looking at ...
+歡迎回到節目中。今天我們要來看……
+
+Now let's talk about the graphics card. ...
+接下來談談顯卡……
+```
+
+分段方式：
+
+- 有 Apple Intelligence 的 Mac：交給系統的裝置端語言模型判斷話題轉換的位置（離線）。
+  模型只回傳「從第幾個片段開始新段落」，不會改動原文。
+- 沒有的話：依講者停頓長度、句末標點和段落長度分段。
+- 最後一段要等後面的內容出來才確定，按停止時才會定案。
+- 「複製這一輪的全部字幕」也是同樣的分段格式。
+
+拿舊的逐字稿檢查分段結果（不用開字幕）：
+
+```bash
+dist/LiveCaption.app/Contents/MacOS/LiveCaption --paragraph-test ~/Documents/LiveCaption/逐字稿-….txt
 ```
 
 畫面上只留最近三行，但檔案留全部。

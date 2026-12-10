@@ -500,6 +500,14 @@ enum LiveCaptionApp {
     @MainActor
     static func main() {
         let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--paragraph-test") {
+            setvbuf(stdout, nil, _IONBF, 0)
+            let path = index + 1 < arguments.count ? arguments[index + 1] : ""
+            Task.detached {
+                exit(await SelfTest.paragraphs(transcriptPath: path))
+            }
+            dispatchMain()
+        }
         if let index = arguments.firstIndex(of: "--selftest") {
             // 非 tty 時 stdout 會整段緩衝，進度訊息要即時看得到。
             setvbuf(stdout, nil, _IONBF, 0)

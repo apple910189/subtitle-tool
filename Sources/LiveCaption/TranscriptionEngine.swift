@@ -16,6 +16,10 @@ actor TranscriptionEngine {
     struct Segment: Sendable {
         let text: String
         let isFinal: Bool
+        /// 第一個字開始、最後一個字結束的音訊時間（秒）。逐字稿分段用來算停頓長度。
+        /// 不用整句的 range：它會把句尾的靜音也算進去，2.5 秒的停頓量出來只剩 0.5 秒。
+        var speechStart: TimeInterval?
+        var speechEnd: TimeInterval?
     }
 
     private let log = AppLog("stt")
@@ -45,7 +49,8 @@ actor TranscriptionEngine {
             transcriptionOptions: [],
             // volatileResults 給即時感，fastResults 讓定稿來得更早。
             reportingOptions: [.volatileResults, .fastResults],
-            attributeOptions: []
+            // 要逐字的時間範圍才量得出講者真正停了多久。
+            attributeOptions: [.audioTimeRange]
         )
         self.transcriber = transcriber
 
@@ -86,7 +91,11 @@ actor TranscriptionEngine {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
                     guard !text.isEmpty else { continue }
-                    onSegment(Segment(text: text, isFinal: result.isFinal))
+                    let ranges = result.text.runs.compactMap { result.text[$0.range].audioTimeRange }
+                    onSegment(Segment(text: text,
+                                      isFinal: result.isFinal,
+                                      speechStart: ranges.first?.start.seconds,
+                                      speechEnd: ranges.last?.end.seconds))
                 }
             } catch {
                 log.error("辨識結果串流中止：\(error.localizedDescription)")

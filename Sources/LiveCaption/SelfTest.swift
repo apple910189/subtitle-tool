@@ -1,4 +1,5 @@
 import AVFoundation
+import FoundationModels
 import Foundation
 import Speech
 import Translation
@@ -169,5 +170,30 @@ enum SelfTest {
         func joined() -> String {
             parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         }
+    }
+
+    /// `LiveCaption --paragraph-test <逐字稿>`：拿一份逐字稿（舊的帶時間碼格式，
+    /// 一行一個片段）跑分段，印出結果。調分段規則或提示詞時不用真的開字幕聽一輪。
+    static func paragraphs(transcriptPath: String) async -> Int32 {
+        guard let text = try? String(contentsOfFile: transcriptPath, encoding: .utf8) else {
+            print("✗ 讀不到逐字稿：\(transcriptPath)")
+            return 1
+        }
+        // 只取「[時:分:秒] 原文」那幾行；譯文行和檔頭跳過。
+        // 舊格式沒有停頓資訊，分段只能靠標點和長度。
+        let fragments = text.split(separator: "\n").compactMap { line -> Paragrapher.Fragment? in
+            guard line.hasPrefix("["), let close = line.firstIndex(of: "]") else { return nil }
+            return Paragrapher.Fragment(text: String(line[line.index(after: close)...]))
+        }
+        print("片段數：\(fragments.count)")
+        print("裝置端模型：\(SystemLanguageModel.default.availability)")
+        let breaks = await Paragrapher().breaks(in: fragments)
+        let starts = [0] + breaks
+        let ends = Array(breaks) + [fragments.count]
+        for (start, end) in zip(starts, ends) {
+            print("")
+            print(TranscriptText.join(fragments[start..<end].map(\.text)))
+        }
+        return 0
     }
 }

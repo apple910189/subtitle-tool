@@ -11,15 +11,14 @@ import Foundation
 /// 每秒重寫一次的成本遠低於維護一套排序緩衝的複雜度。
 final class TranscriptWriter: @unchecked Sendable {
 
-    struct Entry: Sendable {
-        let at: Date
+    /// 一個段落：原文由多個辨識片段接成，譯文同樣接起來（沒開翻譯時是 nil）。
+    struct Paragraph: Sendable {
         let original: String
-        var translated: String?
+        let translated: String?
     }
 
     private let log = AppLog("transcript")
     private let queue = DispatchQueue(label: "com.samc.livecaption.transcript")
-    private let startedAt: Date
     private let header: String
 
     let fileURL: URL
@@ -31,8 +30,6 @@ final class TranscriptWriter: @unchecked Sendable {
     }
 
     init(startedAt: Date, sourceLanguage: String, targetLanguage: String?) throws {
-        self.startedAt = startedAt
-
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd-HHmmss"
         let readable = DateFormatter()
@@ -56,17 +53,13 @@ final class TranscriptWriter: @unchecked Sendable {
     }
 
     /// 用目前的完整內容覆寫檔案。
-    func save(_ entries: [Entry]) {
-        queue.async { [header, startedAt, fileURL, log] in
+    ///
+    /// 不寫時間碼：片段是依停頓切的，時間碼只會把一句話切成好幾行，
+    /// 逐字稿要的是能順著讀的文章。
+    func save(_ paragraphs: [Paragraph]) {
+        queue.async { [header, fileURL, log] in
             var text = header
-            for entry in entries {
-                let offset = entry.at.timeIntervalSince(startedAt)
-                text += "[\(Self.clock(offset))] \(entry.original)\n"
-                if let translated = entry.translated {
-                    text += "           \(translated)\n"
-                }
-                text += "\n"
-            }
+            text += Self.render(paragraphs)
             do {
                 try text.write(to: fileURL, atomically: true, encoding: .utf8)
             } catch {
@@ -75,8 +68,15 @@ final class TranscriptWriter: @unchecked Sendable {
         }
     }
 
-    private static func clock(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
-        return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+    /// 段落之間空一行；有譯文時原文段落後面緊接譯文段落。複製全部字幕也用這個格式。
+    static func render(_ paragraphs: [Paragraph]) -> String {
+        paragraphs.map { paragraph in
+            if let translated = paragraph.translated {
+                "\(paragraph.original)\n\(translated)\n"
+            } else {
+                "\(paragraph.original)\n"
+            }
+        }
+        .joined(separator: "\n")
     }
 }

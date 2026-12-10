@@ -87,12 +87,33 @@ final class CaptionController {
         let at: Date
         let original: String
         var translated: String?
+        /// 跟上一句之間講者停了多久（秒）。久停常是換話題，分段時參考。
+        var pauseBefore: TimeInterval?
+        var speechEnd: TimeInterval?
     }
 
     private var records: [Record] = []
     private var writer: TranscriptWriter?
     private var transcriptDirty = false
     private var flushTask: Task<Void, Never>?
+
+    // MARK: - 分段
+
+    /// 已經決定的段落起點（records 的索引，遞增）。0 不必記，一定是起點。
+    private var paragraphStarts: [Int] = []
+    /// 最後一段還沒定案：後面可能還接著同一個話題，等累積夠多片段再交給模型判斷。
+    private var openParagraphStart = 0
+    private let paragrapher = Paragrapher()
+    private var paragraphTask: Task<Void, Never>?
+    /// 每輪開始時加一。上一輪還在跑的分段結果回來時，靠這個認出來丟掉。
+    private var paragraphGeneration = 0
+    /// 上次判斷時有幾個片段。模型說「還不用分」之後，要再多幾句才值得重問。
+    private var paragraphCheckedCount = 0
+
+    /// 未定案的片段累積到這麼多才判斷一次。太少的話模型看不出話題有沒有換。
+    private static let paragraphBatch = 6
+    /// 一次交給模型的字數上限。裝置端模型的上下文只有 4K token，中文一字約一 token。
+    private static let paragraphWindowChars = 1500
 
     // MARK: - 元件
 
@@ -136,6 +157,11 @@ final class CaptionController {
 
         lines.removeAll()
         records.removeAll()
+        paragraphStarts.removeAll()
+        openParagraphStart = 0
+        paragraphGeneration += 1
+        paragraphCheckedCount = 0
+        paragraphTask = nil
         volatileText = ""
 
         do {
@@ -229,6 +255,7 @@ final class CaptionController {
         await translation?.shutdown()
         translation = nil
         pendingTranslationConfiguration = nil
+        finishParagraphs(writer: writer)
         writer = nil
         volatileText = ""
         if resetState { state = .idle }
@@ -260,8 +287,14 @@ final class CaptionController {
         if lines.count > maxLines {
             lines.removeFirst(lines.count - maxLines)
         }
-        records.append(Record(id: line.id, at: line.at, original: line.original))
+        var pause: TimeInterval?
+        if let start = segment.speechStart, let previousEnd = records.last?.speechEnd {
+            pause = max(0, start - previousEnd)
+        }
+        records.append(Record(id: line.id, at: line.at, original: line.original,
+                              pauseBefore: pause, speechEnd: segment.speechEnd))
         transcriptDirty = true
+        scheduleParagraphing()
 
         // 只翻定稿的句子。暫定內容每秒變好幾次，翻了也只是閃爍。
         translation?.enqueue(id: line.id, text: segment.text)
@@ -312,9 +345,94 @@ final class CaptionController {
     private func flush() {
         guard transcriptDirty, let writer else { return }
         transcriptDirty = false
-        writer.save(records.map {
-            TranscriptWriter.Entry(at: $0.at, original: $0.original, translated: $0.translated)
-        })
+        writer.save(paragraphs())
+    }
+
+    /// 依目前的段落起點把 records 組成段落。未定案的最後一段照樣輸出，
+    /// 逐字稿隨時打開都是完整的。
+    private func paragraphs() -> [TranscriptWriter.Paragraph] {
+        guard !records.isEmpty else { return [] }
+        let starts = [0] + paragraphStarts.filter { $0 > 0 && $0 < records.count }
+        let ends = starts.dropFirst() + [records.count]
+        return zip(starts, ends).map { start, end in
+            let slice = records[start..<end]
+            let translated = TranscriptText.join(slice.compactMap(\.translated))
+            return TranscriptWriter.Paragraph(
+                original: TranscriptText.join(slice.map(\.original)),
+                translated: translated.isEmpty ? nil : translated
+            )
+        }
+    }
+
+    /// 未定案的片段夠多了就在背景判斷一次；同時只跑一個。
+    private func scheduleParagraphing() {
+        // writer 為 nil 表示已停止，收尾交給 finishParagraphs，這裡不能再開一個並行判斷。
+        guard paragraphTask == nil, writer != nil,
+              records.count - openParagraphStart >= Self.paragraphBatch,
+              records.count - paragraphCheckedCount >= Self.paragraphBatch / 2 else { return }
+        let generation = paragraphGeneration
+        paragraphTask = Task { [weak self] in
+            await self?.paragraphPass(final: false)
+            guard let self, generation == self.paragraphGeneration else { return }
+            self.paragraphTask = nil
+            // 判斷期間可能又累積了一批。
+            self.scheduleParagraphing()
+        }
+    }
+
+    /// 判斷一次未定案的部分。
+    ///
+    /// 平常最後一段維持未定案，因為話可能還沒說完；結束時（`final`）則全部定案，
+    /// 而且視窗一次裝不下時會一路判斷到底。
+    private func paragraphPass(final: Bool) async {
+        let generation = paragraphGeneration
+        for _ in 0..<(final ? 20 : 1) {
+            let base = openParagraphStart
+            guard records.count - base >= 2 else { return }
+
+            // 從未定案的開頭取到字數上限，至少兩片段才有得切。
+            var window: [Paragrapher.Fragment] = []
+            var chars = 0
+            for record in records[base...] {
+                if window.count >= 2, chars + record.original.count > Self.paragraphWindowChars { break }
+                window.append(.init(text: record.original, pauseBefore: record.pauseBefore))
+                chars += record.original.count
+            }
+            let reachesEnd = base + window.count == records.count
+
+            paragraphCheckedCount = base + window.count
+            let breaks = await paragrapher.breaks(in: window)
+            guard generation == paragraphGeneration else { return }
+
+            let absolute = breaks.map { base + $0 }
+            paragraphStarts += absolute
+            if let last = absolute.last {
+                openParagraphStart = last
+            } else if !reachesEnd {
+                // 整個視窗都沒有切點又還沒到結尾：只好在視窗後面硬切，否則下一輪永遠卡在同一處。
+                let next = base + window.count
+                paragraphStarts.append(next)
+                openParagraphStart = next
+            }
+            if openParagraphStart != base { transcriptDirty = true }
+            if reachesEnd { return }
+        }
+    }
+
+    /// 停止時把最後一段定案並寫檔。在背景做，停止按鈕不用等模型。
+    private func finishParagraphs(writer: TranscriptWriter?) {
+        guard let writer else { return }
+        let generation = paragraphGeneration
+        let inFlight = paragraphTask
+        paragraphTask = nil
+        Task { [weak self] in
+            await inFlight?.value
+            guard let self, generation == self.paragraphGeneration else { return }
+            await self.paragraphPass(final: true)
+            // 已經開始新的一輪：舊檔維持停止當下的內容，不能拿新一輪的 records 去蓋。
+            guard generation == self.paragraphGeneration else { return }
+            writer.save(self.paragraphs())
+        }
     }
 
     // MARK: - 複製
@@ -324,9 +442,9 @@ final class CaptionController {
         linesAsText(lines)
     }
 
-    /// 這一輪從頭到現在的全部內容。
+    /// 這一輪從頭到現在的全部內容，跟逐字稿檔案一樣分段、不含時間碼。
     func fullTranscriptText() -> String {
-        linesAsText(records.map { Line(original: $0.original, translated: $0.translated) })
+        TranscriptWriter.render(paragraphs())
     }
 
     private func linesAsText(_ lines: [Line]) -> String {
