@@ -433,7 +433,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
 
-        let stack = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        // 0.2 秒：使用者點別的 app 把字幕蓋住後馬上切桌面，取樣太慢會記成「還在最上層」，
+        // 切回來時字幕就自己跳到最上面。
+        let stack = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sampleCaptionStacking() }
         }
         RunLoop.main.add(stack, forMode: .common)
@@ -444,8 +446,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 這樣離開桌面後，值就停在離開前的狀態。
     private func sampleCaptionStacking() {
         guard !overlay.pinnedOnTop, !isCollapsed, panel.isVisible, panel.isOnActiveSpace,
-              Date().timeIntervalSince(lastSpaceChange) > 1.5 else { return }
-        captionWasOnTop = !isCoveredByOtherApps(panel)
+              panel.level == .normal,
+              Date().timeIntervalSince(lastSpaceChange) > 0.8 else { return }
+        // 控制列被蓋住也算：只看字幕的話，控制列在別的視窗下面時仍會被記成在最上層。
+        captionWasOnTop = !isCoveredByOtherApps(panel) && !isCoveredByOtherApps(controlPanel)
     }
 
     /// 用 CGWindowList 找排在這個視窗之上、而且跟它重疊的其他 app 一般層級視窗。
@@ -474,7 +478,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updatePointerInside() {
         let mouse = NSEvent.mouseLocation
         var inside = false
-        if !isCollapsed && controlPanel.isVisible {
+        // 字幕在別的桌面時，游標經過同一塊位置不算在 app 上；否則離開時會觸發 releaseKeyboard，
+        // 把另一個桌面上的字幕排到最上層，切回去時看起來像自己跳上來。
+        if !isCollapsed && controlPanel.isVisible && panel.isOnActiveSpace {
             // 字幕面板現在整塊都是內容，直接看視窗範圍。
             // 調設定時游標在設定視窗上，也要算「在 app 上」，否則一邊拉滑桿一邊在退淡、看不出效果。
             inside = panel.frame.contains(mouse) || controlPanel.frame.contains(mouse)
@@ -604,8 +610,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func restoreStackingAfterSpaceChange() {
         guard !overlay.pinnedOnTop, !isCollapsed, panel.isVisible else { return }
         if !panel.isOnActiveSpace {
-            // 離開字幕所在的桌面。
-            if captionWasOnTop { setPanelsLevel(.floating) }
+            // 離開字幕所在的桌面（或在別的桌面之間切換）。
+            if captionWasOnTop && panel.level == .normal {
+                setPanelsLevel(.floating)
+                log.info("離開桌面：字幕在最上層，先升到 floating 撐著")
+            }
             return
         }
         // 回到字幕所在的桌面。
@@ -687,7 +696,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func releaseKeyboard() {
-        guard panel.isKeyWindow, !isCollapsed else { return }
+        guard panel.isKeyWindow, !isCollapsed, panel.isOnActiveSpace else { return }
+        // 沒釘選而且字幕已被別的 app 蓋住：使用者已經點了別的 app，鍵盤早就交出去了，
+        // 不要再 orderFront，否則字幕會從下層跳到最上面。
+        if !overlay.pinnedOnTop
+            && (isCoveredByOtherApps(panel) || isCoveredByOtherApps(controlPanel)) {
+            return
+        }
         detachControlPanel()
         panel.orderOut(nil)
         showPanels()
