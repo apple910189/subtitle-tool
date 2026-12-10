@@ -34,7 +34,7 @@
 
 ## 設計上的地雷（改 UI 前先讀）
 
-- **三個視窗：** 字幕（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。圖標永遠出現在隱藏按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。
+- **三個視窗：** 字幕（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。隱藏（👁）和關閉（✕）都走這條路，圖標出現在按下的那顆按鈕的位置；圖標被拖走的話，恢復時讓同一顆按鈕對準圖標，字幕和控制列跟著搬過去。
 - **`nonactivatingPanel`：** 點字幕不能搶走影片的焦點，所以 app 永遠不會變成作用中。後果：
   - 系統 tooltip（`.help`）不會出現，提示要自己畫。
   - ⌘C 收不到，複製靠右鍵選單和按鈕。
@@ -42,7 +42,7 @@
 - **拖曳：** `isMovableByWindowBackground` 對 `NSHostingView` 無效。拖曳靠 `WindowDragArea` 自己追蹤螢幕座標；給了 `onClick` 時，沒拖動就放開算點擊（小圖標靠這個同時支援拖與點）。
 - **視窗大小：** `NSHostingView.sizingOptions = []`，不要讓 SwiftUI 驅動視窗大小。曾經把視窗撐到 2712 點高、跑出螢幕。字幕視窗固定高度，控制面板的高度由內容回報後再由 AppDelegate 設定（底邊不動、往上長）。
 - **翻譯：** `.translationTask` 必須掛在一直存在的 view 上（目前在 `CaptionOverlayView`）。翻譯迴圈就住在那個 closure 裡。
-- **共用狀態：** 穿透、透明度都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
+- **共用狀態：** 穿透、透明度（字幕背景、字幕文字、控制面板）都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
 
 ## 溝通
 

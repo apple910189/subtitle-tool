@@ -14,8 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 縮小後的小圖標視窗。字幕和控制面板都收起來時，只剩它在畫面上。
     private var iconPanel: NSPanel!
     private var isCollapsed = false
-    /// 隱藏按鈕在控制面板內容裡的位置（SwiftUI 座標，左上為原點）。
-    private var hideButtonRect: CGRect?
+    /// 隱藏、關閉按鈕在控制面板內容裡的位置（SwiftUI 座標，左上為原點）。
+    private var anchorRects: [CollapseAnchor: CGRect] = [:]
+    /// 這次是從哪顆按鈕縮小的；恢復時讓同一顆按鈕對準圖標。
+    private var collapsedFrom: CollapseAnchor = .hide
     private let iconSize: CGFloat = 44
     private var statusItem: NSStatusItem!
     private let controller = CaptionController()
@@ -83,7 +85,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlPanel = makeOverlayPanel(height: controlHeight)
 
         let actions = PanelActions(
-            close: { [weak self] in self?.closeAll() },
             recenter: { [weak self] in self?.recenter() },
             revealTranscripts: { [weak self] in self?.revealTranscripts() },
             revealLog: { [weak self] in self?.revealLog() },
@@ -95,8 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 layout(at: NSPoint(x: origin.x + offset.width, y: origin.y + offset.height))
             },
             contentHeightChanged: { [weak self] height in self?.setControlHeight(height) },
-            collapse: { [weak self] in self?.collapse() },
-            hideButtonFrameChanged: { [weak self] rect in self?.hideButtonRect = rect }
+            collapse: { [weak self] anchor in self?.collapse(from: anchor) },
+            anchorFrameChanged: { [weak self] anchor, rect in self?.anchorRects[anchor] = rect }
         )
 
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
@@ -135,10 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         iconPanel.contentView = iconHost
     }
 
-    /// 隱藏按鈕中心點相對於控制面板左下角的位移（AppKit 座標，y 往上）。
+    /// 按鈕中心點相對於控制面板左下角的位移（AppKit 座標，y 往上）。
     /// 控制面板高度會變（設定列），但按鈕在最底下那一列，離底邊的距離不變。
-    private var hideButtonOffset: CGVector {
-        guard let rect = hideButtonRect,
+    private func anchorOffset(_ anchor: CollapseAnchor) -> CGVector {
+        guard let rect = anchorRects[anchor],
               let height = controlPanel.contentView?.bounds.height else {
             return CGVector(dx: 16 + iconSize / 2, dy: 18)
         }
@@ -147,10 +148,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 字幕和控制面板都收起來，只留一個小圖標，圖標就在隱藏按鈕原本的位置，
     /// 滑鼠不用移動就能再點一下恢復。
-    private func collapse() {
+    private func collapse(from anchor: CollapseAnchor = .hide) {
         guard !isCollapsed else { return }
+        collapsedFrom = anchor
         let control = controlPanel.frame.origin
-        let offset = hideButtonOffset
+        let offset = anchorOffset(anchor)
         iconPanel.setFrameOrigin(NSPoint(x: control.x + offset.dx - iconSize / 2,
                                          y: control.y + offset.dy - iconSize / 2))
         isCollapsed = true
@@ -164,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func expand() {
         isCollapsed = false
         let icon = iconPanel.frame
-        let offset = hideButtonOffset
+        let offset = anchorOffset(collapsedFrom)
         layout(at: NSPoint(x: icon.midX - offset.dx, y: icon.midY - offset.dy))
         iconPanel.orderOut(nil)
         showPanels()
@@ -206,12 +208,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         layout(at: controlPanel.frame.origin)
     }
 
-    private func closeAll() {
-        isCollapsed = false
-        iconPanel.orderOut(nil)
-        hidePanels()
-    }
-
     private func showPanels() {
         panel.orderFrontRegardless()
         // 控制面板後排到前面，重疊時才會蓋在字幕上而不是被蓋住。
@@ -235,8 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 選單列
 
-    /// 選單列是唯一能在「滑鼠穿透」開著時操作字幕的入口，
-    /// 沒有它就會把自己鎖在外面。
+    /// 選單列是備用出口：小圖標被拖到找不到的地方時，還能從這裡叫回字幕。
     private func makeStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(
@@ -249,8 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildMenu()
     }
 
-    /// 功能都在字幕條底部的控制面板。選單列只留下面板「看不到」時的出口：
-    /// 面板被關掉時，只能從這裡救回來。
+    /// 功能都在字幕條底部的控制面板。關閉、隱藏都會在原位留下小圖標，
+    /// 選單列只是備用。
     private func rebuildMenu() {
         guard let menu = statusItem.menu else { return }
         menu.removeAllItems()
@@ -368,6 +363,7 @@ final class OverlayState {
 
     static let defaultBackgroundOpacity = 0.78
     static let defaultTextOpacity = 1.0
+    static let defaultControlOpacity = 1.0
 
     /// 字幕底色的不透明度，0 是完全透明。
     var backgroundOpacity: Double {
@@ -377,10 +373,15 @@ final class OverlayState {
     var textOpacity: Double {
         didSet { UserDefaults.standard.set(textOpacity, forKey: Keys.text) }
     }
+    /// 控制面板整體的不透明度。下限 0.3：再低就找不到按鈕在哪了。
+    var controlOpacity: Double {
+        didSet { UserDefaults.standard.set(controlOpacity, forKey: Keys.control) }
+    }
 
     private enum Keys {
         static let background = "captionBackgroundOpacity"
         static let text = "captionTextOpacity"
+        static let control = "controlPanelOpacity"
     }
 
     init() {
@@ -389,17 +390,19 @@ final class OverlayState {
             ?? Self.defaultBackgroundOpacity
         textOpacity = defaults.object(forKey: Keys.text) as? Double
             ?? Self.defaultTextOpacity
+        controlOpacity = defaults.object(forKey: Keys.control) as? Double
+            ?? Self.defaultControlOpacity
     }
 
     func resetOpacity() {
         backgroundOpacity = Self.defaultBackgroundOpacity
         textOpacity = Self.defaultTextOpacity
+        controlOpacity = Self.defaultControlOpacity
     }
 }
 
 /// 控制面板上需要 AppKit 才做得到的動作，由 AppDelegate 提供。
 struct PanelActions {
-    var close: () -> Void
     var recenter: () -> Void
     var revealTranscripts: () -> Void
     var revealLog: () -> Void
@@ -411,10 +414,16 @@ struct PanelActions {
     var drag: (CGSize) -> Void
     /// 控制面板內容的自然高度。
     var contentHeightChanged: (CGFloat) -> Void
-    /// 字幕和控制面板都收起來，縮成小圖標。
-    var collapse: () -> Void
-    /// 隱藏按鈕在控制面板內容裡的位置，小圖標要出現在同一個地方。
-    var hideButtonFrameChanged: (CGRect) -> Void
+    /// 字幕和控制面板都收起來，縮成小圖標，圖標出現在按下的那顆按鈕的位置。
+    var collapse: (CollapseAnchor) -> Void
+    /// 隱藏、關閉按鈕在控制面板內容裡的位置。
+    var anchorFrameChanged: (CollapseAnchor, CGRect) -> Void
+}
+
+/// 縮成小圖標時，圖標要對準哪顆按鈕。
+enum CollapseAnchor: Hashable {
+    case hide
+    case close
 }
 
 /// 包一層是為了把 overlay 的穿透狀態同步到字幕的 NSPanel。

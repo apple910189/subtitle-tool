@@ -26,6 +26,8 @@ struct ControlPanelView: View {
             controlBar
         }
         // 取自然高度，回報給 AppDelegate 調整視窗高度（往上長、底邊不動）。
+        // 整個控制面板一起淡化（含設定列），拉滑桿時當場看得到效果。
+        .opacity(overlay.controlOpacity)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             actions.contentHeightChanged(height)
@@ -72,12 +74,12 @@ struct ControlPanelView: View {
 
             // 視窗
             button("eye.slash", help: "隱藏字幕和控制列，縮成小圖標（點圖標恢復）") {
-                actions.collapse()
+                actions.collapse(.hide)
             }
             // 回報按鈕在視窗裡的位置：小圖標要出現在這顆按鈕原本的地方。
             // .global 在 NSHostingView 裡就是視窗內容的座標（左上為原點）。
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
-                actions.hideButtonFrameChanged(rect)
+                actions.anchorFrameChanged(.hide, rect)
             }
             button(overlay.clickThrough ? "hand.raised.slash" : "hand.raised",
                    help: overlay.clickThrough
@@ -111,7 +113,13 @@ struct ControlPanelView: View {
                 .lineLimit(1)
                 .truncationMode(.head)
                 .allowsHitTesting(false)
-            button("xmark", help: "關閉字幕視窗（從選單列可再打開）") { actions.close() }
+            // 關閉也縮成小圖標，圖標留在這顆按鈕的位置，原地點一下就打開。
+            button("xmark", help: "關閉字幕視窗（原位置留下小圖標，點一下打開）") {
+                actions.collapse(.close)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                actions.anchorFrameChanged(.close, rect)
+            }
             button("power", help: "結束即時字幕") { actions.quit() }
         }
         .padding(.horizontal, 12)
@@ -130,6 +138,7 @@ struct ControlPanelView: View {
                 .foregroundStyle(.white.opacity(0.7))
             opacitySlider("字幕背景", value: $overlay.backgroundOpacity, range: 0...1)
             opacitySlider("字幕文字", value: $overlay.textOpacity, range: 0.2...1)
+            opacitySlider("控制面板", value: $overlay.controlOpacity, range: 0.3...1)
             Spacer(minLength: 8)
             Button("重設") { overlay.resetOpacity() }
                 .buttonStyle(.plain)
@@ -153,7 +162,7 @@ struct ControlPanelView: View {
             Text(title)
             Slider(value: value, in: range)
                 .controlSize(.small)
-                .frame(width: 140)
+                .frame(width: 110)
             Text("\(Int((value.wrappedValue * 100).rounded()))%")
                 .monospacedDigit()
                 .frame(width: 36, alignment: .trailing)
