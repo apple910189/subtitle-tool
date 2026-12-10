@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 縮小後的小圖標視窗。字幕和控制面板都收起來時，只剩它在畫面上。
     private var iconPanel: NSPanel!
     private var isCollapsed = false
+    /// 隱藏按鈕在控制面板內容裡的位置（SwiftUI 座標，左上為原點）。
+    private var hideButtonRect: CGRect?
     private let iconSize: CGFloat = 44
     private var statusItem: NSStatusItem!
     private let controller = CaptionController()
@@ -93,7 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 layout(at: NSPoint(x: origin.x + offset.width, y: origin.y + offset.height))
             },
             contentHeightChanged: { [weak self] height in self?.setControlHeight(height) },
-            collapse: { [weak self] in self?.collapse() }
+            collapse: { [weak self] in self?.collapse() },
+            hideButtonFrameChanged: { [weak self] rect in self?.hideButtonRect = rect }
         )
 
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
@@ -130,26 +133,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         iconHost.sizingOptions = []
         iconPanel.contentView = iconHost
-        // 第一次縮小前的預設位置；之後沿用使用者拖到的地方。
-        iconPanel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
     }
 
-    /// 字幕和控制面板都收起來，只留一個小圖標。
-    /// 圖標第一次出現在控制列左下角，之後記住使用者把它拖到哪。
+    /// 隱藏按鈕中心點相對於控制面板左下角的位移（AppKit 座標，y 往上）。
+    /// 控制面板高度會變（設定列），但按鈕在最底下那一列，離底邊的距離不變。
+    private var hideButtonOffset: CGVector {
+        guard let rect = hideButtonRect,
+              let height = controlPanel.contentView?.bounds.height else {
+            return CGVector(dx: 16 + iconSize / 2, dy: 18)
+        }
+        return CGVector(dx: rect.midX, dy: height - rect.midY)
+    }
+
+    /// 字幕和控制面板都收起來，只留一個小圖標，圖標就在隱藏按鈕原本的位置，
+    /// 滑鼠不用移動就能再點一下恢復。
     private func collapse() {
         guard !isCollapsed else { return }
-        if !(NSScreen.screens.contains { $0.frame.intersects(iconPanel.frame) }) {
-            let control = controlPanel.frame
-            iconPanel.setFrameOrigin(NSPoint(x: control.minX + 16, y: control.minY))
-        }
+        let control = controlPanel.frame.origin
+        let offset = hideButtonOffset
+        iconPanel.setFrameOrigin(NSPoint(x: control.x + offset.dx - iconSize / 2,
+                                         y: control.y + offset.dy - iconSize / 2))
         isCollapsed = true
         hidePanels()
         iconPanel.orderFrontRegardless()
         log.info("縮成小圖標")
     }
 
+    /// 反過來：圖標若被拖走，恢復時讓隱藏按鈕對準圖標現在的位置，
+    /// 字幕和控制列跟著搬過去。
     private func expand() {
         isCollapsed = false
+        let icon = iconPanel.frame
+        let offset = hideButtonOffset
+        layout(at: NSPoint(x: icon.midX - offset.dx, y: icon.midY - offset.dy))
         iconPanel.orderOut(nil)
         showPanels()
         log.info("從小圖標恢復")
@@ -397,6 +413,8 @@ struct PanelActions {
     var contentHeightChanged: (CGFloat) -> Void
     /// 字幕和控制面板都收起來，縮成小圖標。
     var collapse: () -> Void
+    /// 隱藏按鈕在控制面板內容裡的位置，小圖標要出現在同一個地方。
+    var hideButtonFrameChanged: (CGRect) -> Void
 }
 
 /// 包一層是為了把 overlay 的穿透狀態同步到字幕的 NSPanel。

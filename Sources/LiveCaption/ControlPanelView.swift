@@ -74,6 +74,11 @@ struct ControlPanelView: View {
             button("eye.slash", help: "隱藏字幕和控制列，縮成小圖標（點圖標恢復）") {
                 actions.collapse()
             }
+            // 回報按鈕在視窗裡的位置：小圖標要出現在這顆按鈕原本的地方。
+            // .global 在 NSHostingView 裡就是視窗內容的座標（左上為原點）。
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                actions.hideButtonFrameChanged(rect)
+            }
             button(overlay.clickThrough ? "hand.raised.slash" : "hand.raised",
                    help: overlay.clickThrough
                        ? "滑鼠穿透字幕：開（控制列不受影響）"
