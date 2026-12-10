@@ -51,13 +51,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var iconDragOrigin: NSPoint?
     /// 輪詢游標位置，決定字幕要不要退淡。
     private var pointerTimer: Timer?
-    /// 沒釘選時，字幕在目前桌面上是否沒被其他 app 蓋住。離開桌面前最後一次的取樣，
-    /// 切回來時據此決定要不要排回前面。
-    private var captionWasOnTop = true
-    /// 剛切換桌面的時間。切換動畫期間其他 app 的視窗會先浮上來，這段時間不取樣，
-    /// 免得把「暫時被蓋住」記成使用者讓它在下層。
-    private var lastSpaceChange = Date.distantPast
-    private var stackTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let defaults = UserDefaults.standard
@@ -69,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showPanels()
         startPointerTracking()
         installCopyShortcut()
-        installBringToFrontOnClick()
+        installActivateOnClick()
         installSpaceSync()
         makeMainMenu()
         overlay.onPinnedChange = { [weak self] pinned in self?.applyPinned(pinned) }
@@ -97,13 +90,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - 字幕視窗
 
     private func makeOverlayPanel(height: CGFloat, keyable: Bool = false, allSpaces: Bool = false) -> NSPanel {
+        // 兩種模式：
+        // - 釘選在最上層：nonactivatingPanel，點字幕不會讓正在看的影片失焦，浮在所有 app 上。
+        // - 沒釘選：一般視窗，點了 app 就變成作用中。前後順序、切換桌面、指揮中心全交給系統，
+        //   不再自己模擬（之前模擬過，總有沒照顧到的情況：切回桌面會閃、被蓋住的字幕會跳上來）。
+        // 提示浮窗永遠是 nonactivating，它不該影響焦點。
+        let nonactivating = allSpaces || overlay.pinnedOnTop
         let panel = (keyable ? CaptionPanel.self : NSPanel.self).init(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: height),
-            // nonactivatingPanel：點字幕不會讓你正在看的影片失焦。
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: nonactivating ? [.borderless, .nonactivatingPanel] : [.borderless],
             backing: .buffered,
             defer: false
         )
+        // 切換模式時舊視窗會被換掉；由 ARC 管記憶體，不讓 close 再多釋放一次。
+        panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -432,47 +432,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
-
-        // 0.2 秒：使用者點別的 app 把字幕蓋住後馬上切桌面，取樣太慢會記成「還在最上層」，
-        // 切回來時字幕就自己跳到最上面。
-        let stack = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sampleCaptionStacking() }
-        }
-        RunLoop.main.add(stack, forMode: .common)
-        stackTimer = stack
-    }
-
-    /// 記下字幕現在有沒有被其他 app 的視窗蓋住。只在字幕位於目前桌面時取樣，
-    /// 這樣離開桌面後，值就停在離開前的狀態。
-    private func sampleCaptionStacking() {
-        guard !overlay.pinnedOnTop, !isCollapsed, panel.isVisible, panel.isOnActiveSpace,
-              panel.level == .normal,
-              Date().timeIntervalSince(lastSpaceChange) > 0.8 else { return }
-        // 控制列被蓋住也算：只看字幕的話，控制列在別的視窗下面時仍會被記成在最上層。
-        captionWasOnTop = !isCoveredByOtherApps(panel) && !isCoveredByOtherApps(controlPanel)
-    }
-
-    /// 用 CGWindowList 找排在這個視窗之上、而且跟它重疊的其他 app 一般層級視窗。
-    /// 只讀位置、層級、pid，不需要螢幕錄製權限。
-    private func isCoveredByOtherApps(_ window: NSWindow) -> Bool {
-        guard let list = CGWindowListCopyWindowInfo(
-            [.optionOnScreenAboveWindow, .excludeDesktopElements],
-            CGWindowID(window.windowNumber)
-        ) as? [[String: Any]],
-              let primaryHeight = NSScreen.screens.first?.frame.height else { return false }
-        let myPID = ProcessInfo.processInfo.processIdentifier
-        let frame = window.frame
-        return list.contains { info in
-            guard (info[kCGWindowOwnerPID as String] as? Int32) != myPID,
-                  (info[kCGWindowLayer as String] as? Int) == 0,
-                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                  let dict = info[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(dictionaryRepresentation: dict) else { return false }
-            // CG 座標原點在主螢幕左上、往下長；換成 AppKit 的左下原點。
-            let rect = NSRect(x: bounds.minX, y: primaryHeight - bounds.maxY,
-                              width: bounds.width, height: bounds.height)
-            return rect.intersects(frame)
-        }
     }
 
     private func updatePointerInside() {
@@ -527,8 +486,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let center = NotificationCenter.default
         for (name, label) in [(NSWindow.didBecomeKeyNotification, "取得"),
                               (NSWindow.didResignKeyNotification, "失去")] {
-            center.addObserver(forName: name, object: panel, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.log.info("字幕面板\(label)鍵盤") }
+            // object 不綁 panel：切換釘選模式時字幕面板會換成新視窗。
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, window === self.panel else { return }
+                    self.log.info("字幕面板\(label)鍵盤")
+                }
             }
         }
     }
@@ -547,31 +511,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 收起再放回視窗就會失去 key 狀態，鍵盤自然回到作用中的 App（影片播放器）。
     // MARK: - 釘選與桌面
 
-    /// 「釘選在最上層」：開著時浮在所有 app 之上（原本的行為）；
-    /// 關掉就是一般視窗，可以被其他 app 蓋住。提示浮窗不跟著改，它永遠要看得到。
+    /// 「釘選在最上層」：開著時是不搶焦點、浮在所有 app 之上的懸浮字幕；
+    /// 關掉就是一般 app 視窗。nonactivatingPanel 建立後再改 styleMask 不可靠，
+    /// 所以換成新視窗，把原本的內容（SwiftUI host）搬過去。提示浮窗不換。
     private func applyPinned(_ pinned: Bool) {
-        let level: NSWindow.Level = pinned ? .statusBar : .normal
-        for window in [panel, controlPanel, iconPanel, settingsPanel] as [NSPanel] {
-            window.level = level
+        detachControlPanel()
+        panel = replace(panel, keyable: true)
+        controlPanel = replace(controlPanel)
+        iconPanel = replace(iconPanel)
+        settingsPanel.level = pinned ? .statusBar : .normal
+        if isCollapsed {
+            iconPanel.orderFrontRegardless()
+        } else {
+            showPanels()
         }
-        // 改層級後重新排一次，控制面板才會維持蓋在字幕上。
-        if isCollapsed { iconPanel.orderFrontRegardless() } else { showPanels() }
         if settingsPanel.isVisible { settingsPanel.orderFrontRegardless() }
         log.info("釘選在最上層 = \(pinned)")
     }
 
-    /// 沒釘選時，被別的 app 蓋住的字幕要點一下就回到前面。
-    /// nonactivatingPanel 被點時 app 不會變成作用中，系統不會幫忙把整組視窗排到前面，
-    /// 控制面板又不能成為 key，所以自己來。local monitor 在 app 非作用中時也收得到
-    /// 送往自己視窗的點擊。
-    private func installBringToFrontOnClick() {
+    /// 用目前的模式建一個新視窗取代舊的：內容、位置、穿透設定都搬過去。
+    private func replace(_ old: NSPanel, keyable: Bool = false) -> NSPanel {
+        let new = makeOverlayPanel(height: old.frame.height, keyable: keyable)
+        let content = old.contentView
+        old.contentView = NSView()
+        new.contentView = content
+        new.setFrame(old.frame, display: false)
+        new.ignoresMouseEvents = old.ignoresMouseEvents
+        old.orderOut(nil)
+        return new
+    }
+
+    /// 一般視窗模式下，點字幕或控制列時確保 app 變成作用中。
+    /// 可以成為 key 的字幕面板系統會自己處理；控制列不能成為 key，保險起見自己叫一次。
+    private func installActivateOnClick() {
         NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             let window = event.window
             MainActor.assumeIsolated {
-                guard let self, !self.overlay.pinnedOnTop, !self.isCollapsed,
-                      window === self.panel || window === self.controlPanel else { return }
-                self.showPanels()
-                self.captionWasOnTop = true
+                guard let self, !self.overlay.pinnedOnTop, !NSApp.isActive,
+                      window === self.panel || window === self.controlPanel
+                        || window === self.iconPanel else { return }
+                NSApp.activate()
             }
             return event
         }
@@ -585,10 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.lastSpaceChange = Date()
-                self.restoreStackingAfterSpaceChange()
-                guard !self.isCollapsed,
+                guard let self, !self.isCollapsed,
                       self.panel.isVisible, self.controlPanel.isVisible else { return }
                 let captionHere = self.panel.isOnActiveSpace
                 let controlHere = self.controlPanel.isOnActiveSpace
@@ -598,38 +574,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.log.info("桌面切換：把\(self.describe(stray))搬到目前的桌面")
             }
         }
-    }
-
-    /// 沒釘選時，切回桌面後系統會把作用中 app 的視窗疊到最上面，
-    /// 而本 app 永遠不是作用中的，字幕就掉到下層。離開前字幕在最上層的話，排回前面。
-    /// 系統的重排可能在通知之後才發生，所以稍後再排一次。
-    ///
-    /// 事後再排回前面會閃一下（錄影可見：切回來後字幕被蓋住約 0.2 秒才又浮上來）。
-    /// 所以改成離開桌面時就先把字幕升到 .floating 撐著，系統的重排蓋不過它；
-    /// 回來後等重排結束，再降回 .normal 並排到最前面，之後才能照常被其他 app 蓋住。
-    private func restoreStackingAfterSpaceChange() {
-        guard !overlay.pinnedOnTop, !isCollapsed, panel.isVisible else { return }
-        if !panel.isOnActiveSpace {
-            // 離開字幕所在的桌面（或在別的桌面之間切換）。
-            if captionWasOnTop && panel.level == .normal {
-                setPanelsLevel(.floating)
-                log.info("離開桌面：字幕在最上層，先升到 floating 撐著")
-            }
-            return
-        }
-        // 回到字幕所在的桌面。
-        guard panel.level == .floating else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self, !self.overlay.pinnedOnTop, self.panel.level == .floating else { return }
-            self.setPanelsLevel(.normal)
-            self.showPanels()
-        }
-        log.info("切回桌面：字幕維持在最上層")
-    }
-
-    private func setPanelsLevel(_ level: NSWindow.Level) {
-        panel.level = level
-        controlPanel.level = level
     }
 
     /// 把視窗搬到目前的桌面。orderOut＋orderFront 實測沒用：.managed 視窗會記得自己的桌面，
@@ -696,13 +640,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func releaseKeyboard() {
-        guard panel.isKeyWindow, !isCollapsed, panel.isOnActiveSpace else { return }
-        // 沒釘選而且字幕已被別的 app 蓋住：使用者已經點了別的 app，鍵盤早就交出去了，
-        // 不要再 orderFront，否則字幕會從下層跳到最上面。
-        if !overlay.pinnedOnTop
-            && (isCoveredByOtherApps(panel) || isCoveredByOtherApps(controlPanel)) {
-            return
-        }
+        // 只有懸浮字幕模式需要：那時 app 不是作用中，字幕卻攔著鍵盤。
+        // 一般視窗模式下 app 是作用中的，鍵盤本來就該在這裡，使用者點別的 app 就會交出去。
+        guard overlay.pinnedOnTop, panel.isKeyWindow, !isCollapsed,
+              panel.isOnActiveSpace else { return }
         detachControlPanel()
         panel.orderOut(nil)
         showPanels()

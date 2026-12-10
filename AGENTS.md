@@ -35,7 +35,8 @@
 ## 設計上的地雷（改 UI 前先讀）
 
 - **四個視窗：** 字幕面板（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。控制列右側的隱藏按鈕（👁，取代了原本的 ✕ 關閉）觸發，圖標出現在這顆按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。第四個是設定視窗（`SettingsView`，HUD 樣式的 nonactivatingPanel，`becomesKeyOnlyIfNeeded` 不搶鍵盤），控制列齒輪按鈕開關；新設定加在這裡，不要再塞回控制列。
-- **`nonactivatingPanel`：** 點字幕不能搶走影片的焦點，所以 app 永遠不會變成作用中。後果：
+- **兩種視窗模式（設定「釘選在最上層」，`pinnedOnTop`）：** 開著是懸浮字幕：`nonactivatingPanel`、`.statusBar` 層級。關掉是一般 app 視窗：沒有 `nonactivatingPanel`、`.normal` 層級，點了 app 就變成作用中，前後順序、切換桌面都交給系統。切換時 `applyPinned` → `replace(_:)` 建新視窗、把內容 view 搬過去（建立後改 styleMask 不可靠）；所以任何 `object: panel` 的通知都要改用 `object: nil` 再比對。**不要再自己模擬系統的視窗堆疊**（曾經用 CGWindowList 取樣、暫時升 floating 等，切桌面會閃、被蓋住的字幕會跳上來，最後改成一般視窗才解決）。
+- **`nonactivatingPanel`（懸浮字幕模式）：** 點字幕不能搶走影片的焦點，所以 app 不會變成作用中。後果：
   - 系統 tooltip（`.help`）不會出現，提示要自己畫：`TooltipView` 放在 AppDelegate 的獨立提示浮窗（`ignoresMouseEvents`），由 `showTooltip` 擺在游標上方、用計時器跟著滑鼠走。提示浮窗的 sizingOptions 必須留 `.intrinsicContentSize`，否則 fittingSize 是 0x0、提示看不見；hover 只能用 `onHover`，`onContinuousHover` 靠 mouseMoved，非作用中 App 收不到。
   - 例外：字幕面板是 `CaptionPanel`（`canBecomeKey = true`），被點時暫時成為 key window，反白後的 ⌘C／⌘A 才收得到（沒有編輯選單，由 `installCopyShortcut()` 的 local key monitor 轉成 `copy:`；覆寫 `performKeyEquivalent` 實測收不到；按鍵要同時比對 keyCode，注音輸入法下 ⌘C 的字元是「ㄏ」）。游標離開 app 時 `releaseKeyboard()` 用 orderOut＋orderFront 交還鍵盤，空白鍵回到影片播放器。控制面板仍然不能成為 key。
   - 自訂 NSView 要 `acceptsFirstMouse` 回傳 `true`，否則第一下點擊會被吃掉。
@@ -45,7 +46,7 @@
 - **字幕歷史：** `CaptionController.lines` 是整個 app 開著期間的歷史（上限 `historyLimit`），停止、切換語言／翻譯都不清空。逐字稿（`records`、`TranscriptWriter`）在開 app 後第一次按開始、或按停止再開始時換新的一份（`newTranscriptPending`，只有控制列的 `toggle()` 會設）；切換語言時從那裡切一段新段落、設定變了就插一行「（以下改為…）」說明，開始前會先等上次停止時的最後分段（`finishTask`）做完。面板自動跟著最新一句，使用者往上捲就停止跟隨，捲回底部恢復。
 - **翻譯：** `.translationTask` 必須掛在一直存在的 view 上（目前在 `CaptionOverlayView`）。翻譯迴圈就住在那個 closure 裡。
 - **共用狀態：** 穿透、透明度（字幕背景、字幕文字、控制面板）、字級、退淡設定都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
-- **桌面（Spaces）與層級：** 字幕相關視窗是 `[.managed, .fullScreenAuxiliary]`，不加 `.canJoinAllSpaces`（使用者不要字幕跟著切換桌面），可在指揮中心拖到別的桌面；只有提示浮窗跨所有桌面。字幕和控制面板是兩個視窗，控制面板在 `showPanels()` 掛成字幕的子視窗（`addChildWindow`），指揮中心才會當成一個視窗；收起前要 `detachControlPanel()`，`layout(at:)` 必須先搬字幕再搬控制面板。`installSpaceSync()` 是保險，切換桌面時把落單的那個搬過來；「搬到目前的桌面」（選單列、Dock 右鍵、App 選單）用 `bringToActiveSpace`：暫時改成 `.canJoinAllSpaces` 排到前面再改回 `.managed`（orderOut＋orderFront 無效，.managed 視窗會回到原桌面）；縮小／恢復也走這條。層級由設定的「釘選在最上層」（`pinnedOnTop`，預設開）決定：開是 `.statusBar`，關是 `.normal`，沒釘選時點字幕或控制面板由 `installBringToFrontOnClick()` 把整組排到前面。
+- **桌面（Spaces）與層級：** 字幕相關視窗是 `[.managed, .fullScreenAuxiliary]`，不加 `.canJoinAllSpaces`（使用者不要字幕跟著切換桌面），可在指揮中心拖到別的桌面；只有提示浮窗跨所有桌面。字幕和控制面板是兩個視窗，控制面板在 `showPanels()` 掛成字幕的子視窗（`addChildWindow`），指揮中心才會當成一個視窗；收起前要 `detachControlPanel()`，`layout(at:)` 必須先搬字幕再搬控制面板。`installSpaceSync()` 是保險，切換桌面時把落單的那個搬過來；「搬到目前的桌面」（選單列、Dock 右鍵、App 選單）用 `bringToActiveSpace`：暫時改成 `.canJoinAllSpaces` 排到前面再改回 `.managed`（orderOut＋orderFront 無效，.managed 視窗會回到原桌面）；縮小／恢復也走這條。層級見上面「兩種視窗模式」。
 - **游標退淡：** 設定列的「游標離開時變淡」打開時（`fadeWhenPointerAway`，預設開、存 `UserDefaults`），游標不在字幕面板、控制面板或設定視窗上時，改用設定裡的退淡背景／文字不透明度（預設 0% / 20%，取與一般設定的較小值，`displayed*Opacity`）。偵測靠 `AppDelegate` 每 0.1 秒輪詢 `NSEvent.mouseLocation`，不能用 `onHover`——字幕開了穿透就收不到滑鼠事件。
 
 ## 溝通
