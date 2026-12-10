@@ -135,10 +135,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
-        let translate = NSMenuItem(title: "翻譯成中文",
-                                   action: #selector(toggleTranslation), keyEquivalent: "")
+        for (index, source) in CaptionController.SourceLanguage.allCases.enumerated() {
+            let item = NSMenuItem(title: source.title,
+                                  action: #selector(selectSource(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = controller.source == source ? .on : .off
+            item.toolTip = "要轉成文字的語音是哪種語言。執行中切換會重新開始字幕。"
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        let needsTranslation = controller.source.needsTranslation
+        let translate = NSMenuItem(
+            title: needsTranslation ? "翻譯成中文" : "翻譯成中文（中文語音不需翻譯）",
+            action: needsTranslation ? #selector(toggleTranslation) : nil,
+            keyEquivalent: ""
+        )
         translate.target = self
-        translate.state = controller.translationEnabled ? .on : .off
+        translate.isEnabled = needsTranslation
+        translate.state = controller.translationActive ? .on : .off
         translate.toolTip = "關掉就只顯示語音轉出來的原文。執行中切換會重新開始字幕。"
         menu.addItem(translate)
 
@@ -197,6 +214,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         describePanel("選單「顯示字幕視窗」之前")
         panel.orderFrontRegardless()
         describePanel("之後")
+    }
+
+    @objc private func selectSource(_ sender: NSMenuItem) {
+        let all = CaptionController.SourceLanguage.allCases
+        guard all.indices.contains(sender.tag) else { return }
+        let source = all[sender.tag]
+        log.info("選單：來源語言 = \(source.rawValue)")
+        Task { await controller.setSource(source) }
     }
 
     @objc private func toggleTranslation() {

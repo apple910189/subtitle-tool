@@ -1,6 +1,6 @@
 # 即時字幕 LiveCaption
 
-把 Mac **正在播放的聲音**即時轉成文字並翻譯，疊在螢幕上的浮動字幕條裡。
+把 Mac **正在播放的聲音**即時轉成文字（英文或中文），英文可再翻成繁體中文，疊在螢幕上的浮動字幕條裡。
 像 Chrome 的即時字幕，但不限瀏覽器 —— YouTube、Zoom、Podcast、任何 app 的聲音都吃。
 
 **全程離線，不花錢，聲音不會離開這台機器。**
@@ -67,7 +67,8 @@ App 只待在**選單列**（`captions.bubble` 圖示），不佔 Dock，也不�
 | 操作 | 位置 |
 |---|---|
 | 開始／停止 | 選單列，或把滑鼠移到字幕條上按 ▶ |
-| 翻譯開關 | 選單列「翻譯成中文」。關掉只顯示原文，連語言包下載提示都不會跳。執行中切換會重啟字幕 |
+| 聽的語言 | 選單列「英文語音」／「中文語音」。辨識器一次只認一種語言，不會自動偵測。選擇會記住；執行中切換會重啟字幕 |
+| 翻譯開關 | 選單列「翻譯成中文」。關掉只顯示原文，連語言包下載提示都不會跳。執行中切換會重啟字幕。選「中文語音」時不翻譯，這項會反灰 |
 | 複製字幕 | 每句右鍵，或控制列的兩個複製按鈕，或選單列「複製全部字幕」 |
 | 逐字稿 | 選單列「打開逐字稿資料夾」→ `~/Documents/LiveCaption/` |
 | 移動字幕 | 直接拖曳字幕條 |
@@ -116,6 +117,13 @@ say -o /tmp/t.wav --file-format=WAVE --data-format=LEI16@16000 "Hello, this is a
 ./dist/LiveCaption.app/Contents/MacOS/LiveCaption --selftest /tmp/t.wav en-US zh-Hant
 ```
 
+中文語音（來源與目標同語言時會略過翻譯）：
+
+```bash
+say -v Meijia -o /tmp/zh.wav --file-format=WAVE --data-format=LEI16@16000 "大家好，這是測試。"
+./dist/LiveCaption.app/Contents/MacOS/LiveCaption --selftest /tmp/zh.wav zh-TW zh-Hant
+```
+
 ## 已知限制
 
 - **簽名身分決定 TCC 會不會記住授權**。`build_app.sh` 會自動找 Apple Development
@@ -132,7 +140,7 @@ say -o /tmp/t.wav --file-format=WAVE --data-format=LEI16@16000 "Hello, this is a
   所以 `TranslationEngine` 做成工作佇列：session 只待在 `run(with:)` 的區域變數裡。
 - **只抓得到主顯示器的混音**，而且是整台機器的聲音，不能只挑某個 app。
 - **翻譯只翻定稿句子**，所以譯文會比原文晚個半句到一句出現。這是刻意的取捨。
-- 目前語言寫死英文 → 繁體中文（`CaptionController` 的 `sourceLanguage` / `targetLanguage`）。
+- 來源語言只有英文（en-US）和中文（zh-TW，輸出繁體）兩種，定義在 `CaptionController.SourceLanguage`；翻譯目標寫死繁體中文。中英夾雜的內容只會照所選語言去認。
 
 ## 檔案
 

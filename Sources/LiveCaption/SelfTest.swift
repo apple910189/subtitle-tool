@@ -87,6 +87,12 @@ enum SelfTest {
         print("✓ 辨識：\(transcript)")
 
         // --- 4. 翻譯 ---
+        // 來源和目標同一種語言（例如中文語音）就不必翻，app 本身也是這樣處理。
+        let sourceCode = Locale.Language(identifier: sourceIdentifier).languageCode
+        if sourceCode != nil, sourceCode == Locale.Language(identifier: targetIdentifier).languageCode {
+            print("－ 翻譯：來源與目標同語言，略過")
+            return 0
+        }
         let engine = TranslationEngine(
             source: Locale.Language(identifier: sourceIdentifier),
             target: Locale.Language(identifier: targetIdentifier)

@@ -36,13 +36,47 @@ final class CaptionController {
     /// 這一輪的逐字稿檔案位置，UI 可以拿去開啟。
     private(set) var transcriptURL: URL?
 
-    var sourceLanguage = Locale.Language(identifier: "en-US")
+    /// 要聽的語音是哪種語言。SpeechTranscriber 一次只能認一種，不會自動偵測。
+    enum SourceLanguage: String, CaseIterable, Sendable {
+        case english
+        case chinese
+
+        var title: String {
+            switch self {
+            case .english: "英文語音"
+            case .chinese: "中文語音"
+            }
+        }
+
+        var language: Locale.Language {
+            switch self {
+            case .english: Locale.Language(identifier: "en-US")
+            // zh-TW 的辨識結果直接是繁體字。
+            case .chinese: Locale.Language(identifier: "zh-Hant-TW")
+            }
+        }
+
+        /// 中文語音本來就是中文，再翻成中文沒有意義。
+        var needsTranslation: Bool { self != .chinese }
+    }
+
+    private static let sourceDefaultsKey = "sourceLanguage"
+
+    /// 選擇會記住，下次開 app 沿用。
+    private(set) var source: SourceLanguage =
+        UserDefaults.standard.string(forKey: sourceDefaultsKey)
+            .flatMap(SourceLanguage.init(rawValue:)) ?? .english
+
+    var sourceLanguage: Locale.Language { source.language }
     var targetLanguage = Locale.Language(identifier: "zh-Hant-TW")
     /// 畫面上保留幾行定稿字幕。
     var maxLines = 3
 
     /// 關掉就只顯示語音轉出來的原文，不翻譯也不會去碰語言包。
     private(set) var translationEnabled = true
+
+    /// 這一輪實際會不會翻譯：開關打開，而且來源語言不是中文。
+    var translationActive: Bool { translationEnabled && source.needsTranslation }
 
     var isRunning: Bool { state == .running }
 
@@ -79,6 +113,18 @@ final class CaptionController {
         await start()
     }
 
+    /// 切換要聽的語言。執行中切換會重啟字幕——辨識器在建立時就綁定語言，
+    /// 而且不同語言要用不同的語音模型。
+    func setSource(_ newSource: SourceLanguage) async {
+        guard newSource != source else { return }
+        source = newSource
+        UserDefaults.standard.set(newSource.rawValue, forKey: Self.sourceDefaultsKey)
+        log.info("來源語言 = \(newSource.rawValue)")
+        guard isRunning else { return }
+        await stop()
+        await start()
+    }
+
     // MARK: - 啟停
 
     func start() async {
@@ -110,12 +156,12 @@ final class CaptionController {
             writer = try? TranscriptWriter(
                 startedAt: started,
                 sourceLanguage: locale.identifier,
-                targetLanguage: translationEnabled ? targetLanguage.maximalIdentifier : nil
+                targetLanguage: translationActive ? targetLanguage.maximalIdentifier : nil
             )
             transcriptURL = writer?.fileURL
 
             // 3. 翻譯。關掉時完全不碰，連語言包提示都不會跳。
-            if translationEnabled {
+            if translationActive {
                 state = .preparing("正在準備翻譯…")
                 let translation = TranslationEngine(source: sourceLanguage, target: targetLanguage)
                 self.translation = translation
@@ -163,7 +209,7 @@ final class CaptionController {
 
             startFlushLoop()
             state = .running
-            log.info("字幕已開始（翻譯 \(translationEnabled ? "開" : "關")）")
+            log.info("字幕已開始（\(source.rawValue)，翻譯 \(translationActive ? "開" : "關")）")
         } catch {
             log.error("啟動失敗：\(error.localizedDescription)")
             state = .failed(error.localizedDescription)
