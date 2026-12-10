@@ -62,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showPanels()
         startPointerTracking()
         installCopyShortcut()
+        installBringToFrontOnClick()
+        installSpaceSync()
+        makeMainMenu()
+        overlay.onPinnedChange = { [weak self] pinned in self?.applyPinned(pinned) }
         log.info("啟動完成 \(AppVersion.display)，記錄檔：\(LogFile.shared.path)")
         describePanel("啟動後")
     }
@@ -96,12 +100,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .statusBar
+        panel.level = allSpaces || overlay.pinnedOnTop ? .statusBar : .normal
         // 不加 .canJoinAllSpaces：字幕留在原本的桌面，切換桌面時不會跟過去
-        // （使用者要的是字幕固定在看影片的那個桌面）。只有提示浮窗要跟著游標所在的桌面。
+        // （使用者要的是字幕固定在看影片的那個桌面）。.managed 讓它出現在指揮中心，
+        // 可以拖到別的桌面。只有提示浮窗要跟著游標所在的桌面。
         panel.collectionBehavior = allSpaces
             ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            : [.fullScreenAuxiliary]
+            : [.managed, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         return panel
     }
@@ -191,10 +196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer: false
         )
         settingsPanel.title = "即時字幕設定"
-        // 要蓋在字幕面板（.statusBar）之上，否則兩者重疊時設定會被擋住。
-        settingsPanel.level = .statusBar
+        // 跟字幕面板同一層，打開時排到前面，重疊時才不會被字幕擋住。
+        settingsPanel.level = overlay.pinnedOnTop ? .statusBar : .normal
         // 跟字幕面板一樣留在原本的桌面，不隨桌面切換移動。
-        settingsPanel.collectionBehavior = [.fullScreenAuxiliary]
+        settingsPanel.collectionBehavior = [.managed, .fullScreenAuxiliary]
         settingsPanel.hidesOnDeactivate = false
         settingsPanel.isReleasedWhenClosed = false
         settingsPanel.becomesKeyOnlyIfNeeded = true
@@ -421,7 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 這是 .accessory App，沒有「編輯」選單，⌘C 不會自動對應到 copy:。
+    /// App 選單裡沒有「編輯」選單，⌘C 不會自動對應到 copy:。
     /// 原本覆寫 CaptionPanel.performKeyEquivalent，實測收不到（記錄顯示面板確實成了 key，
     /// 但 ⌘C 沒走到那裡）。改用 local monitor：App 收到的每個鍵盤事件派送前都會先經過這裡。
     /// copy: 送到第一回應者，也就是 SwiftUI 反白中的那段文字——右鍵「拷貝」用的是同一招，已確認有效。
@@ -474,6 +479,110 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 這樣回到影片上按空白鍵還是給播放器，不必先點一下影片。
     /// 沒有「交出 key」的公開 API（resignKey 文件明說不要直接呼叫），
     /// 收起再放回視窗就會失去 key 狀態，鍵盤自然回到作用中的 App（影片播放器）。
+    // MARK: - 釘選與桌面
+
+    /// 「釘選在最上層」：開著時浮在所有 app 之上（原本的行為）；
+    /// 關掉就是一般視窗，可以被其他 app 蓋住。提示浮窗不跟著改，它永遠要看得到。
+    private func applyPinned(_ pinned: Bool) {
+        let level: NSWindow.Level = pinned ? .statusBar : .normal
+        for window in [panel, controlPanel, iconPanel, settingsPanel] as [NSPanel] {
+            window.level = level
+        }
+        // 改層級後重新排一次，控制面板才會維持蓋在字幕上。
+        if isCollapsed { iconPanel.orderFrontRegardless() } else { showPanels() }
+        if settingsPanel.isVisible { settingsPanel.orderFrontRegardless() }
+        log.info("釘選在最上層 = \(pinned)")
+    }
+
+    /// 沒釘選時，被別的 app 蓋住的字幕要點一下就回到前面。
+    /// nonactivatingPanel 被點時 app 不會變成作用中，系統不會幫忙把整組視窗排到前面，
+    /// 控制面板又不能成為 key，所以自己來。local monitor 在 app 非作用中時也收得到
+    /// 送往自己視窗的點擊。
+    private func installBringToFrontOnClick() {
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            let window = event.window
+            MainActor.assumeIsolated {
+                guard let self, !self.overlay.pinnedOnTop, !self.isCollapsed,
+                      window === self.panel || window === self.controlPanel else { return }
+                self.showPanels()
+            }
+            return event
+        }
+    }
+
+    /// 字幕和控制面板是兩個視窗，在指揮中心只能一次拖一個到別的桌面。
+    /// 切換桌面時，若其中一個在目前桌面、另一個不在，就把另一個叫過來，兩者才不會分家。
+    /// 收起再排回前面（orderOut ＋ orderFront）會讓視窗落在目前的桌面。
+    private func installSpaceSync() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isCollapsed,
+                      self.panel.isVisible, self.controlPanel.isVisible else { return }
+                let captionHere = self.panel.isOnActiveSpace
+                let controlHere = self.controlPanel.isOnActiveSpace
+                guard captionHere != controlHere else { return }
+                let stray = captionHere ? self.controlPanel! : self.panel!
+                stray.orderOut(nil)
+                self.showPanels()
+                self.log.info("桌面切換：把\(self.describe(stray))搬到目前的桌面")
+            }
+        }
+    }
+
+    /// 把整組視窗搬到目前的桌面。指揮中心拖不方便、或忘了字幕在哪個桌面時用。
+    @objc private func moveToCurrentSpace() {
+        if isCollapsed {
+            iconPanel.orderOut(nil)
+            iconPanel.orderFrontRegardless()
+        } else {
+            panel.orderOut(nil)
+            controlPanel.orderOut(nil)
+            showPanels()
+        }
+        if settingsPanel.isVisible {
+            settingsPanel.orderOut(nil)
+            settingsPanel.orderFrontRegardless()
+        }
+        log.info("搬到目前的桌面")
+    }
+
+    @objc private func showSettingsFromMenu() { showSettings() }
+
+    /// 一般 app 會在選單列顯示自己的選單。點 Dock 圖示讓 app 變成作用中時，
+    /// 至少要有設定和結束可以按（⌘, 與 ⌘Q 也靠這裡）。
+    private func makeMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appItem.submenu = appMenu
+
+        let settings = NSMenuItem(title: "設定…", action: #selector(showSettingsFromMenu),
+                                  keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
+        for item in windowMenuItems() { appMenu.addItem(item) }
+        appMenu.addItem(.separator())
+        let quit = NSMenuItem(title: "結束即時字幕", action: #selector(quitFromMenu),
+                              keyEquivalent: "q")
+        quit.target = self
+        appMenu.addItem(quit)
+        NSApp.mainMenu = main
+    }
+
+    /// 選單列、Dock 選單、App 選單共用的「顯示／搬到目前桌面」。
+    private func windowMenuItems() -> [NSMenuItem] {
+        let show = NSMenuItem(title: "顯示字幕視窗", action: #selector(showPanel), keyEquivalent: "")
+        show.target = self
+        let move = NSMenuItem(title: "搬到目前的桌面", action: #selector(moveToCurrentSpace),
+                              keyEquivalent: "")
+        move.target = self
+        return [show, move]
+    }
+
     private func releaseKeyboard() {
         guard panel.isKeyWindow, !isCollapsed else { return }
         panel.orderOut(nil)
@@ -513,9 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let menu = statusItem.menu else { return }
         menu.removeAllItems()
 
-        let show = NSMenuItem(title: "顯示字幕視窗", action: #selector(showPanel), keyEquivalent: "")
-        show.target = self
-        menu.addItem(show)
+        for item in windowMenuItems() { menu.addItem(item) }
 
         let collapseItem = NSMenuItem(
             title: "縮成小圖標", action: #selector(toggleCollapsed), keyEquivalent: ""
@@ -612,6 +719,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+extension AppDelegate {
+    /// 點 Dock 圖示：字幕收著或被關掉時叫回來。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPanel()
+        return false
+    }
+
+    /// Dock 圖示的右鍵選單。
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        for item in windowMenuItems() { menu.addItem(item) }
+        return menu
+    }
+}
+
 extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         MainActor.assumeIsolated { rebuildMenu() }
@@ -649,6 +771,16 @@ final class OverlayState {
     var settingsVisible = false
     /// 登入時自動啟動。真正的狀態在 SMAppService，這裡是給設定畫面顯示用的副本。
     var loginItemEnabled = false
+
+    /// 釘選在最上層。關掉時字幕是一般視窗，可以放到其他 app 後面。
+    var pinnedOnTop: Bool {
+        didSet {
+            UserDefaults.standard.set(pinnedOnTop, forKey: Keys.pinned)
+            onPinnedChange?(pinnedOnTop)
+        }
+    }
+    /// 視窗層級是 AppKit 的事，由 AppDelegate 接手。
+    @ObservationIgnored var onPinnedChange: ((Bool) -> Void)?
 
     static let defaultBackgroundOpacity = 0.78
     static let defaultTextOpacity = 1.0
@@ -688,6 +820,7 @@ final class OverlayState {
         static let text = "captionTextOpacity"
         static let control = "controlPanelOpacity"
         static let fade = "fadeWhenPointerAway"
+        static let pinned = "pinnedOnTop"
         static let fontSize = "captionFontSize"
         static let fadedBackground = "fadedBackgroundOpacity"
         static let fadedText = "fadedTextOpacity"
@@ -702,6 +835,8 @@ final class OverlayState {
         controlOpacity = defaults.object(forKey: Keys.control) as? Double
             ?? Self.defaultControlOpacity
         fadeWhenPointerAway = defaults.object(forKey: Keys.fade) as? Bool ?? true
+        // 預設開：維持原本浮在最上層的行為。
+        pinnedOnTop = defaults.object(forKey: Keys.pinned) as? Bool ?? true
         fontSize = defaults.object(forKey: Keys.fontSize) as? Double ?? Self.defaultFontSize
         fadedBackgroundOpacity = defaults.object(forKey: Keys.fadedBackground) as? Double
             ?? Self.defaultFadedBackgroundOpacity
@@ -813,8 +948,9 @@ enum LiveCaptionApp {
         let delegate = AppDelegate()
         retainedDelegate = delegate
         app.delegate = delegate
-        // .accessory：不佔 Dock、不搶焦點，只在選單列現身。
-        app.setActivationPolicy(.accessory)
+        // .regular：一般 app，出現在 Dock，可以用指揮中心把視窗拖到別的桌面。
+        // 視窗仍是 nonactivatingPanel，點字幕不會搶走影片的焦點。
+        app.setActivationPolicy(.regular)
         app.run()
     }
 }

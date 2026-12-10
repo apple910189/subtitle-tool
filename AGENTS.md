@@ -30,7 +30,7 @@
 
 - 版本遞增機制：`build_app.sh` 比對 `Sources/` 與 `Package.swift` 的雜湊，有變才把 patch 版本和 build 號加一。版本號只存在 `Resources/Info.plist`。
 - 記錄檔：`~/Library/Logs/LiveCaption.log`。視窗位置、穿透狀態等診斷資訊都寫在這裡。
-- LiveCaption 是 `.accessory` app（只在選單列），電腦操作工具的 app 清單裡找不到它，無法用截圖自動驗證 UI，要請使用者手動確認。
+- LiveCaption 是 `.regular` app（出現在 Dock，選單列圖示仍保留當備用出口）。視窗都是 nonactivatingPanel，UI 改動仍以請使用者手動確認為主。
 
 ## 設計上的地雷（改 UI 前先讀）
 
@@ -45,6 +45,7 @@
 - **字幕歷史：** `CaptionController.lines` 是整個 app 開著期間的歷史（上限 `historyLimit`），停止、切換語言／翻譯都不清空。逐字稿（`records`、`TranscriptWriter`）在開 app 後第一次按開始、或按停止再開始時換新的一份（`newTranscriptPending`，只有控制列的 `toggle()` 會設）；切換語言時從那裡切一段新段落、設定變了就插一行「（以下改為…）」說明，開始前會先等上次停止時的最後分段（`finishTask`）做完。面板自動跟著最新一句，使用者往上捲就停止跟隨，捲回底部恢復。
 - **翻譯：** `.translationTask` 必須掛在一直存在的 view 上（目前在 `CaptionOverlayView`）。翻譯迴圈就住在那個 closure 裡。
 - **共用狀態：** 穿透、透明度（字幕背景、字幕文字、控制面板）、字級、退淡設定都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
+- **桌面（Spaces）與層級：** 字幕相關視窗是 `[.managed, .fullScreenAuxiliary]`，不加 `.canJoinAllSpaces`（使用者不要字幕跟著切換桌面），可在指揮中心拖到別的桌面；只有提示浮窗跨所有桌面。字幕和控制面板是兩個視窗，`installSpaceSync()` 在切換桌面時把落單的那個搬過來；「搬到目前的桌面」（選單列、Dock 右鍵、App 選單）用 orderOut＋orderFront 搬整組。層級由設定的「釘選在最上層」（`pinnedOnTop`，預設開）決定：開是 `.statusBar`，關是 `.normal`，沒釘選時點字幕或控制面板由 `installBringToFrontOnClick()` 把整組排到前面。
 - **游標退淡：** 設定列的「游標離開時變淡」打開時（`fadeWhenPointerAway`，預設開、存 `UserDefaults`），游標不在字幕面板、控制面板或設定視窗上時，改用設定裡的退淡背景／文字不透明度（預設 0% / 20%，取與一般設定的較小值，`displayed*Opacity`）。偵測靠 `AppDelegate` 每 0.1 秒輪詢 `NSEvent.mouseLocation`，不能用 `onHover`——字幕開了穿透就收不到滑鼠事件。
 
 ## 溝通

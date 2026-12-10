@@ -41,6 +41,9 @@ struct SettingsView: View {
             }
 
             section("一般") {
+                Toggle("釘選在最上層", isOn: $overlay.pinnedOnTop)
+                    .toggleStyle(.checkbox)
+                note("關掉後字幕是一般視窗，可以放到其他 app 後面；點一下字幕就回到前面。")
                 Toggle("登入時自動啟動", isOn: Binding(
                     get: { overlay.loginItemEnabled },
                     set: { overlay.loginItemEnabled = setLoginItem($0) }
