@@ -108,14 +108,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.level = allSpaces || overlay.pinnedOnTop ? .statusBar : .normal
-        // 不加 .canJoinAllSpaces：字幕留在原本的桌面，切換桌面時不會跟過去
-        // （使用者要的是字幕固定在看影片的那個桌面）。.managed 讓它出現在指揮中心，
-        // 可以拖到別的桌面。只有提示浮窗要跟著游標所在的桌面。
         panel.collectionBehavior = allSpaces
             ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            : [.managed, .fullScreenAuxiliary]
+            : windowBehavior
         panel.hidesOnDeactivate = false
         return panel
+    }
+
+    /// 釘選：出現在每個桌面，包括影片全螢幕時的那個桌面（全螢幕會開一個新桌面，
+    ///   只待在原桌面的話字幕就被擠掉了）。
+    /// 沒釘選：一般視窗，只待在一個桌面（使用者不要字幕跟著切換桌面），
+    ///   .managed 讓它出現在指揮中心、可以拖到別的桌面。
+    private var windowBehavior: NSWindow.CollectionBehavior {
+        overlay.pinnedOnTop
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary]
+            : [.managed, .fullScreenAuxiliary]
     }
 
     private func makePanels() {
@@ -205,8 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsPanel.title = "即時字幕設定"
         // 跟字幕面板同一層，打開時排到前面，重疊時才不會被字幕擋住。
         settingsPanel.level = overlay.pinnedOnTop ? .statusBar : .normal
-        // 跟字幕面板一樣留在原本的桌面，不隨桌面切換移動。
-        settingsPanel.collectionBehavior = [.managed, .fullScreenAuxiliary]
+        settingsPanel.collectionBehavior = windowBehavior
         settingsPanel.hidesOnDeactivate = false
         settingsPanel.isReleasedWhenClosed = false
         settingsPanel.becomesKeyOnlyIfNeeded = true
@@ -243,7 +249,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsPositioned = true
         }
         settingsPanel.orderFrontRegardless()
+        attachSettingsPanel()
         overlay.settingsVisible = true
+    }
+
+    /// 設定視窗掛成字幕的子視窗：字幕被拖到別的桌面（指揮中心或拖到畫面邊緣）時一起走，
+    /// 不會留在原本的桌面。設定視窗自己仍可拖動，關閉時在 windowWillClose 拆掉。
+    private func attachSettingsPanel() {
+        if settingsPanel.parent !== panel { panel.addChildWindow(settingsPanel, ordered: .above) }
+    }
+
+    private func detachSettingsPanel() {
+        settingsPanel.parent?.removeChildWindow(settingsPanel)
     }
 
     // MARK: - 拖曳與調整大小
@@ -364,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if controlPanel.parent !== panel {
             panel.addChildWindow(controlPanel, ordered: .above)
         }
+        if settingsPanel.isVisible { attachSettingsPanel() }
     }
 
     private func hidePanels() {
@@ -377,6 +395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 不拆的話，父視窗 orderOut 時子視窗的去留由 AppKit 決定，不好掌握。
     private func detachControlPanel() {
         if controlPanel.parent === panel { panel.removeChildWindow(controlPanel) }
+        // 設定視窗也是子視窗，一起拆，免得跟著字幕被收起來。showPanels 會掛回去。
+        detachSettingsPanel()
     }
 
     /// 在滑鼠游標上方顯示提示；nil 收起。
@@ -516,16 +536,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 所以換成新視窗，把原本的內容（SwiftUI host）搬過去。提示浮窗不換。
     private func applyPinned(_ pinned: Bool) {
         detachControlPanel()
+        detachSettingsPanel()
         panel = replace(panel, keyable: true)
         controlPanel = replace(controlPanel)
         iconPanel = replace(iconPanel)
         settingsPanel.level = pinned ? .statusBar : .normal
+        settingsPanel.collectionBehavior = windowBehavior
         if isCollapsed {
             iconPanel.orderFrontRegardless()
         } else {
             showPanels()
         }
-        if settingsPanel.isVisible { settingsPanel.orderFrontRegardless() }
+        if settingsPanel.isVisible {
+            settingsPanel.orderFrontRegardless()
+            attachSettingsPanel()
+        }
         log.info("釘選在最上層 = \(pinned)")
     }
 
@@ -580,13 +605,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 重新排出來還是回到原桌面。改成暫時加入所有桌面（此時它也在目前桌面），排到前面後
     /// 再改回 .managed，視窗就留在當下這個桌面。改回要等一下，讓視窗伺服器先套用前一個設定。
     private func bringToActiveSpace(_ windows: [NSWindow], order: () -> Void) {
+        // 釘選時視窗本來就在每個桌面，直接排出來就好。
+        if overlay.pinnedOnTop { order(); return }
         for window in windows {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         }
         order()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             for window in windows {
-                window.collectionBehavior = [.managed, .fullScreenAuxiliary]
+                window.collectionBehavior = self.windowBehavior
             }
         }
     }
@@ -814,6 +841,7 @@ extension AppDelegate: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             if (notification.object as? NSPanel) === settingsPanel {
+                detachSettingsPanel()
                 overlay.settingsVisible = false
             }
         }
