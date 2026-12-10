@@ -41,9 +41,7 @@ struct SettingsView: View {
             }
 
             section("一般") {
-                Toggle("釘選在最上層", isOn: $overlay.pinnedOnTop)
-                    .toggleStyle(.checkbox)
-                note("開著：浮在所有 app 上，點字幕不會讓影片失焦。關掉：一般 app 視窗，可以放到其他 app 後面，但點了字幕後空白鍵要先點回影片才會控制影片。")
+                // 「釘選在最上層」移到控制列的圖釘按鈕，常切換的開關不要藏在設定裡。
                 Toggle("登入時自動啟動", isOn: Binding(
                     get: { overlay.loginItemEnabled },
                     set: { overlay.loginItemEnabled = setLoginItem($0) }

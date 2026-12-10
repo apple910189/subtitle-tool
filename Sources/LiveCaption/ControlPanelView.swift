@@ -74,6 +74,16 @@ struct ControlPanelView: View {
                    isOn: overlay.clickThrough) {
                 overlay.clickThrough.toggle()
             }
+            // 釘選在最上層：常常要切換（看影片時釘選、做別的事時放到後面），從設定移到控制列。
+            button(overlay.pinnedOnTop ? "pin.fill" : "pin",
+                   help: overlay.pinnedOnTop
+                       ? "釘選在最上層：開（浮在所有 app 上，點字幕不會讓影片失焦）"
+                       : "釘選在最上層：關（一般視窗，可以放到其他 app 後面）",
+                   isOn: overlay.pinnedOnTop) {
+                // 切換模式會建新視窗、把這個控制列的內容 view 搬過去；
+                // 等這次點擊處理完再換，不要在按鈕動作進行中把 view 從視窗拔走。
+                DispatchQueue.main.async { overlay.pinnedOnTop.toggle() }
+            }
             button("gearshape", help: overlay.settingsVisible ? "關閉設定" : "設定",
                    isOn: overlay.settingsVisible) {
                 actions.toggleSettings()
