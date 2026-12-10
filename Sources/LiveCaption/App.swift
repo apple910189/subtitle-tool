@@ -11,9 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: NSPanel!
     /// 控制面板視窗：永遠接受點擊，字幕穿透時仍然能操作。
     private var controlPanel: NSPanel!
+    /// 縮小後的小圖標視窗。字幕和控制面板都收起來時，只剩它在畫面上。
+    private var iconPanel: NSPanel!
+    private var isCollapsed = false
+    private let iconSize: CGFloat = 44
     private var statusItem: NSStatusItem!
     private let controller = CaptionController()
-    /// 穿透、隱藏文字、透明度的唯一狀態來源。控制列和選單列都改這裡，兩邊才不會不同步。
+    /// 穿透、透明度的唯一狀態來源。控制列和選單列都改這裡，兩邊才不會不同步。
     private let overlay = OverlayState()
     private let log = AppLog("ui")
 
@@ -24,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controlHeight: CGFloat = 36
     /// 開始拖曳時控制面板的位置；拖曳中的位移都相對於它。
     private var dragOrigin: NSPoint?
+    /// 開始拖曳時小圖標的位置。
+    private var iconDragOrigin: NSPoint?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         makePanels()
@@ -75,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlPanel = makeOverlayPanel(height: controlHeight)
 
         let actions = PanelActions(
-            close: { [weak self] in self?.hidePanels() },
+            close: { [weak self] in self?.closeAll() },
             recenter: { [weak self] in self?.recenter() },
             revealTranscripts: { [weak self] in self?.revealTranscripts() },
             revealLog: { [weak self] in self?.revealLog() },
@@ -86,7 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let origin = dragOrigin else { return }
                 layout(at: NSPoint(x: origin.x + offset.width, y: origin.y + offset.height))
             },
-            contentHeightChanged: { [weak self] height in self?.setControlHeight(height) }
+            contentHeightChanged: { [weak self] height in self?.setControlHeight(height) },
+            collapse: { [weak self] in self?.collapse() }
         )
 
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
@@ -109,6 +116,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         controlHost.sizingOptions = []
         controlPanel.contentView = controlHost
+
+        iconPanel = makeOverlayPanel(height: iconSize)
+        iconPanel.setContentSize(NSSize(width: iconSize, height: iconSize))
+        let iconHost = NSHostingView(rootView: CollapsedIconView(
+            onBegin: { [weak self] in self?.iconDragOrigin = self?.iconPanel.frame.origin },
+            onDrag: { [weak self] offset in
+                guard let self, let origin = iconDragOrigin else { return }
+                iconPanel.setFrameOrigin(NSPoint(x: origin.x + offset.width,
+                                                 y: origin.y + offset.height))
+            },
+            onClick: { [weak self] in self?.expand() }
+        ))
+        iconHost.sizingOptions = []
+        iconPanel.contentView = iconHost
+        // 第一次縮小前的預設位置；之後沿用使用者拖到的地方。
+        iconPanel.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+    }
+
+    /// 字幕和控制面板都收起來，只留一個小圖標。
+    /// 圖標第一次出現在控制列左下角，之後記住使用者把它拖到哪。
+    private func collapse() {
+        guard !isCollapsed else { return }
+        if !(NSScreen.screens.contains { $0.frame.intersects(iconPanel.frame) }) {
+            let control = controlPanel.frame
+            iconPanel.setFrameOrigin(NSPoint(x: control.minX + 16, y: control.minY))
+        }
+        isCollapsed = true
+        hidePanels()
+        iconPanel.orderFrontRegardless()
+        log.info("縮成小圖標")
+    }
+
+    private func expand() {
+        isCollapsed = false
+        iconPanel.orderOut(nil)
+        showPanels()
+        log.info("從小圖標恢復")
     }
 
     /// 擺在主畫面底部置中，距離底部留一點空間避開 Dock。
@@ -144,6 +188,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard abs(rounded - controlHeight) > 0.5 else { return }
         controlHeight = rounded
         layout(at: controlPanel.frame.origin)
+    }
+
+    private func closeAll() {
+        isCollapsed = false
+        iconPanel.orderOut(nil)
+        hidePanels()
     }
 
     private func showPanels() {
@@ -193,12 +243,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         show.target = self
         menu.addItem(show)
 
-        let hideText = NSMenuItem(
-            title: "隱藏字幕文字", action: #selector(toggleCaptionsHidden), keyEquivalent: ""
+        let collapseItem = NSMenuItem(
+            title: "縮成小圖標", action: #selector(toggleCollapsed), keyEquivalent: ""
         )
-        hideText.target = self
-        hideText.state = overlay.captionsHidden ? .on : .off
-        menu.addItem(hideText)
+        collapseItem.target = self
+        collapseItem.state = isCollapsed ? .on : .off
+        menu.addItem(collapseItem)
 
         let clickThrough = NSMenuItem(
             title: "滑鼠穿透字幕", action: #selector(toggleClickThrough), keyEquivalent: ""
@@ -219,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showPanel() {
         describePanel("選單「顯示字幕視窗」之前")
-        showPanels()
+        if isCollapsed { expand() } else { showPanels() }
         describePanel("之後")
     }
 
@@ -241,8 +291,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.clickThrough.toggle()
     }
 
-    @objc private func toggleCaptionsHidden() {
-        overlay.captionsHidden.toggle()
+    @objc private func toggleCollapsed() {
+        isCollapsed ? expand() : collapse()
     }
 
     private func recenter() {
@@ -299,7 +349,6 @@ extension AppDelegate: NSMenuDelegate {
 @MainActor
 final class OverlayState {
     var clickThrough = false
-    var captionsHidden = false
 
     static let defaultBackgroundOpacity = 0.78
     static let defaultTextOpacity = 1.0
@@ -346,6 +395,8 @@ struct PanelActions {
     var drag: (CGSize) -> Void
     /// 控制面板內容的自然高度。
     var contentHeightChanged: (CGFloat) -> Void
+    /// 字幕和控制面板都收起來，縮成小圖標。
+    var collapse: () -> Void
 }
 
 /// 包一層是為了把 overlay 的穿透狀態同步到字幕的 NSPanel。

@@ -71,10 +71,8 @@ struct ControlPanelView: View {
             divider
 
             // 視窗
-            button(overlay.captionsHidden ? "eye.slash" : "eye",
-                   help: overlay.captionsHidden ? "字幕文字：隱藏中（按一下顯示）" : "隱藏字幕文字",
-                   isOn: overlay.captionsHidden) {
-                overlay.captionsHidden.toggle()
+            button("eye.slash", help: "隱藏字幕和控制列，縮成小圖標（點圖標恢復）") {
+                actions.collapse()
             }
             button(overlay.clickThrough ? "hand.raised.slash" : "hand.raised",
                    help: overlay.clickThrough
@@ -236,45 +234,98 @@ struct ControlPanelView: View {
     }
 }
 
-/// 控制列空白處的拖曳把手。
+/// 拖曳把手：控制列空白處、以及縮小後的小圖標都用它。
 ///
 /// `isMovableByWindowBackground` 對 NSHostingView 沒用（它的
 /// mouseDownCanMoveWindow 是 false），而且字幕和控制面板是兩個視窗、
-/// 要一起移動，所以自己追蹤滑鼠、把位移交給 AppDelegate 去搬兩個視窗。
+/// 要一起移動，所以自己追蹤滑鼠、把位移交給 AppDelegate 去搬視窗。
 /// 用螢幕座標算位移，視窗在拖曳中移動也不會讓座標跟著跳。
+///
+/// 有 onClick 時，沒拖動（移動不到幾點）就放開算一次點擊。
+/// 小圖標需要這個：同一個地方既要能拖、又要點一下就恢復。
 struct WindowDragArea: NSViewRepresentable {
-    var actions: PanelActions
+    var onBegin: () -> Void
+    var onDrag: (CGSize) -> Void
+    var onClick: (() -> Void)? = nil
+
+    init(onBegin: @escaping () -> Void, onDrag: @escaping (CGSize) -> Void,
+         onClick: (() -> Void)? = nil) {
+        self.onBegin = onBegin
+        self.onDrag = onDrag
+        self.onClick = onClick
+    }
+
+    /// 控制面板用：拖動字幕和控制面板。
+    init(actions: PanelActions) {
+        self.init(onBegin: actions.beginDrag, onDrag: actions.drag)
+    }
 
     func makeNSView(context: Context) -> DragHandleView {
         let view = DragHandleView()
-        view.actions = actions
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ nsView: DragHandleView, context: Context) {
-        nsView.actions = actions
+        nsView.onBegin = onBegin
+        nsView.onDrag = onDrag
+        nsView.onClick = onClick
     }
 
     final class DragHandleView: NSView {
-        var actions: PanelActions?
+        var onBegin: (() -> Void)?
+        var onDrag: ((CGSize) -> Void)?
+        var onClick: (() -> Void)?
         private var start: NSPoint?
+        private var moved = false
+        /// 手會抖，移動小於這個距離仍算點擊。
+        private let clickSlop: CGFloat = 3
 
         /// App 永遠不會是作用中的，沒有這個的話第一下點擊會被吃掉。
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
             start = NSEvent.mouseLocation
-            actions?.beginDrag()
+            moved = false
+            onBegin?()
         }
 
         override func mouseDragged(with event: NSEvent) {
             guard let start else { return }
             let now = NSEvent.mouseLocation
-            actions?.drag(CGSize(width: now.x - start.x, height: now.y - start.y))
+            let offset = CGSize(width: now.x - start.x, height: now.y - start.y)
+            if !moved && hypot(offset.width, offset.height) < clickSlop { return }
+            moved = true
+            onDrag?(offset)
         }
 
         override func mouseUp(with event: NSEvent) {
-            start = nil
+            defer { start = nil }
+            if !moved { onClick?() }
         }
+    }
+}
+
+/// 縮小後的小圖標：半透明，滑鼠移上去變清楚；拖曳可移動，點一下恢復。
+struct CollapsedIconView: View {
+    var onBegin: () -> Void
+    var onDrag: (CGSize) -> Void
+    var onClick: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Image(systemName: "captions.bubble.fill")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 40, height: 40)
+            .background(.black.opacity(0.75), in: .circle)
+            .overlay(Circle().stroke(.white.opacity(0.25)))
+            .opacity(hovered ? 1 : 0.45)
+            .animation(.easeOut(duration: 0.15), value: hovered)
+            .overlay { WindowDragArea(onBegin: onBegin, onDrag: onDrag, onClick: onClick) }
+            .onHover { hovered = $0 }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityLabel("即時字幕（已縮小，點一下恢復）")
     }
 }

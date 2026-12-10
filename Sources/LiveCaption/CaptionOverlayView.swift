@@ -16,19 +16,17 @@ import Translation
 struct CaptionOverlayView: View {
 
     @Bindable var controller: CaptionController
-    /// 隱藏文字、透明度都存在這裡；控制面板負責改。
+    /// 透明度存在這裡；控制面板負責改。
     var overlay: OverlayState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !overlay.captionsHidden {
-                ForEach(controller.lines) { line in
-                    captionBubble(original: line.original, translated: line.translated, dimmed: false)
-                }
+            ForEach(controller.lines) { line in
+                captionBubble(original: line.original, translated: line.translated, dimmed: false)
+            }
 
-                if !controller.volatileText.isEmpty {
-                    captionBubble(original: controller.volatileText, translated: nil, dimmed: true)
-                }
+            if !controller.volatileText.isEmpty {
+                captionBubble(original: controller.volatileText, translated: nil, dimmed: true)
             }
 
             // 狀態列固定在最底部，緊貼下方的控制面板。
@@ -41,7 +39,6 @@ struct CaptionOverlayView: View {
         // 當初那個 Spacer 的擴展優先於 Text 換行，才害長句被截斷。
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(.easeOut(duration: 0.15), value: controller.lines.count)
-        .animation(.easeOut(duration: 0.15), value: overlay.captionsHidden)
         // 語言包沒下載時，這個 modifier 會讓系統跳出下載提示。
         // 這個 closure 會一直跑到字幕停止：session 不能帶出去用，
         // 所以翻譯迴圈本身就住在這裡面。
