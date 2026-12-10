@@ -42,7 +42,7 @@
 - **拖曳：** `isMovableByWindowBackground` 對 `NSHostingView` 無效。拖曳靠 `WindowDragArea` 自己追蹤螢幕座標；給了 `onClick` 時，沒拖動就放開算點擊（小圖標靠這個同時支援拖與點）。字幕面板的拖曳區要放在捲動內容裡（放在 ScrollView 後面會被 NSScrollView 先接走點擊）；拖在字上是選字。
 - **調整大小：** 字幕面板無邊框，上／左／右邊與上角用 `ResizeHandle` 自己追蹤；寬高存在 `captionPanelWidth` / `captionPanelHeight`，控制列寬度跟著字幕面板。
 - **視窗大小：** `NSHostingView.sizingOptions = []`，不要讓 SwiftUI 驅動視窗大小。曾經把視窗撐到 2712 點高、跑出螢幕。字幕面板大小只由使用者拖邊框決定，控制面板的高度由內容回報後再由 AppDelegate 設定（底邊不動、往上長）。
-- **字幕歷史：** `CaptionController.lines` 是整個 app 開著期間的歷史（上限 `historyLimit`），停止、切換語言／翻譯都不清空。逐字稿（`records`、`TranscriptWriter`）也是整個 app 一份，第一次按開始時建立；切換語言時從那裡切一段新段落、設定變了就插一行「（以下改為…）」說明，開始前會先等上次停止時的最後分段（`finishTask`）做完。面板自動跟著最新一句，使用者往上捲就停止跟隨，捲回底部恢復。
+- **字幕歷史：** `CaptionController.lines` 是整個 app 開著期間的歷史（上限 `historyLimit`），停止、切換語言／翻譯都不清空。逐字稿（`records`、`TranscriptWriter`）在開 app 後第一次按開始、或按停止再開始時換新的一份（`newTranscriptPending`，只有控制列的 `toggle()` 會設）；切換語言時從那裡切一段新段落、設定變了就插一行「（以下改為…）」說明，開始前會先等上次停止時的最後分段（`finishTask`）做完。面板自動跟著最新一句，使用者往上捲就停止跟隨，捲回底部恢復。
 - **翻譯：** `.translationTask` 必須掛在一直存在的 view 上（目前在 `CaptionOverlayView`）。翻譯迴圈就住在那個 closure 裡。
 - **共用狀態：** 穿透、透明度（字幕背景、字幕文字、控制面板）、字級、退淡設定都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
 - **游標退淡：** 設定列的「游標離開時變淡」打開時（`fadeWhenPointerAway`，預設開、存 `UserDefaults`），游標不在字幕面板、控制面板或設定視窗上時，改用設定裡的退淡背景／文字不透明度（預設 0% / 20%，取與一般設定的較小值，`displayed*Opacity`）。偵測靠 `AppDelegate` 每 0.1 秒輪詢 `NSEvent.mouseLocation`，不能用 `onHover`——字幕開了穿透就收不到滑鼠事件。

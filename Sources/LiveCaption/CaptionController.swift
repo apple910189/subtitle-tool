@@ -34,7 +34,7 @@ final class CaptionController {
     private(set) var state: State = .idle
     /// 語言包還沒下載時，UI 要掛 .translationTask 來觸發系統的下載提示。
     private(set) var pendingTranslationConfiguration: TranslationSession.Configuration?
-    /// 逐字稿檔案位置，UI 可以拿去開啟。整個 app 開著期間只有一份。
+    /// 逐字稿檔案位置，UI 可以拿去開啟。開 app 或按停止再開始才換新的一份。
     private(set) var transcriptURL: URL?
 
     /// 要聽的語音是哪種語言。SpeechTranscriber 一次只能認一種，不會自動偵測。
@@ -93,7 +93,7 @@ final class CaptionController {
         var speechEnd: TimeInterval?
     }
 
-    /// 逐字稿的全部內容。跟 `writer` 一樣活到 app 結束：停止、切換語言都接著寫同一份。
+    /// 逐字稿的全部內容。切換語言、翻譯接著寫同一份；按停止再開始才重來。
     private var records: [Record] = []
     private var writer: TranscriptWriter?
     /// 是否正在辨識。停止後 writer 仍然存在，不能再拿 writer 判斷。
@@ -103,6 +103,9 @@ final class CaptionController {
     private var sessionNotes: [Int: String] = [:]
     /// 上一次開始時的設定，用來判斷要不要插說明。
     private var lastSessionSettings: String?
+    /// 使用者按了停止：下次開始要開一份新的逐字稿。
+    /// 切換語言／翻譯也會在內部停止再開始，但那不算，照樣接著寫同一份。
+    private var newTranscriptPending = false
     /// 停止時在背景做的最後分段。下次開始前要等它做完，才不會跟新的片段混在一起。
     private var finishTask: Task<Void, Never>?
     private var transcriptDirty = false
@@ -167,9 +170,18 @@ final class CaptionController {
             return
         }
 
-        // lines、records 都不清：使用者要的是整個 app 開著期間的歷史，
-        // 切換語言也不該讓字幕消失，逐字稿也接著寫同一份。
+        // lines 不清：面板歷史保留到關掉 app。records（逐字稿）只有使用者按過停止才重來；
+        // 切換語言、翻譯接著寫同一份。
         volatileText = ""
+        if newTranscriptPending {
+            newTranscriptPending = false
+            // 先等上一份的最後分段寫完：它最後會用 records 重寫舊檔，
+            // 這時就清掉 records 的話，舊檔會被寫成空的。
+            state = .preparing("正在整理上一份逐字稿…")
+            await finishTask?.value
+            finishTask = nil
+            resetTranscript()
+        }
 
         do {
             // 1. 確認語言並下載模型
@@ -283,10 +295,26 @@ final class CaptionController {
         if resetState { state = .idle }
     }
 
+    /// 換一份新的逐字稿：下次開始時建立新檔，分段從頭來。
+    private func resetTranscript() {
+        writer = nil
+        records.removeAll()
+        paragraphStarts.removeAll()
+        openParagraphStart = 0
+        paragraphCheckedCount = 0
+        // 萬一還有舊的分段結果在路上，靠這個認出來丟掉。
+        paragraphGeneration += 1
+        sessionNotes.removeAll()
+        lastSessionSettings = nil
+        transcriptDirty = false
+    }
+
+    /// 控制列的開始／停止。只有這裡的停止會讓下次開新逐字稿。
     func toggle() async {
         switch state {
         case .running, .preparing:
             await stop()
+            newTranscriptPending = true
         case .idle, .failed:
             state = .idle
             await start()
@@ -466,7 +494,7 @@ final class CaptionController {
         linesAsText(lines)
     }
 
-    /// 逐字稿從頭到現在的全部內容（整個 app 執行期間），跟檔案一樣分段、不含時間碼。
+    /// 目前這份逐字稿從頭到現在的內容，跟檔案一樣分段、不含時間碼。
     func fullTranscriptText() -> String {
         TranscriptWriter.render(paragraphs())
     }
