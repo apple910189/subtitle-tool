@@ -304,7 +304,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isCollapsed = true
         settingsPanel.close()
         hidePanels()
-        iconPanel.orderFrontRegardless()
+        // 圖標會記得上次所在的桌面；字幕被搬過桌面後，不處理的話圖標會出現在舊桌面。
+        bringToActiveSpace([iconPanel]) { self.iconPanel.orderFrontRegardless() }
         log.info("縮成小圖標")
     }
 
@@ -316,7 +317,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let offset = hideButtonOffset
         layout(at: NSPoint(x: icon.midX - offset.dx, y: icon.midY - offset.dy))
         iconPanel.orderOut(nil)
-        showPanels()
+        // 同理：圖標可能被拖到別的桌面，字幕要在點圖標的這個桌面出現。
+        bringToActiveSpace([panel, controlPanel]) { self.showPanels() }
         log.info("從小圖標恢復")
     }
 
@@ -572,8 +574,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let controlHere = self.controlPanel.isOnActiveSpace
                 guard captionHere != controlHere else { return }
                 let stray = captionHere ? self.controlPanel! : self.panel!
-                stray.orderOut(nil)
-                self.showPanels()
+                self.bringToActiveSpace([stray]) { self.showPanels() }
                 self.log.info("桌面切換：把\(self.describe(stray))搬到目前的桌面")
             }
         }
@@ -593,19 +594,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.info("切回桌面：字幕排回最上層")
     }
 
+    /// 把視窗搬到目前的桌面。orderOut＋orderFront 實測沒用：.managed 視窗會記得自己的桌面，
+    /// 重新排出來還是回到原桌面。改成暫時加入所有桌面（此時它也在目前桌面），排到前面後
+    /// 再改回 .managed，視窗就留在當下這個桌面。改回要等一下，讓視窗伺服器先套用前一個設定。
+    private func bringToActiveSpace(_ windows: [NSWindow], order: () -> Void) {
+        for window in windows {
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        }
+        order()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            for window in windows {
+                window.collectionBehavior = [.managed, .fullScreenAuxiliary]
+            }
+        }
+    }
+
     /// 把整組視窗搬到目前的桌面。指揮中心拖不方便、或忘了字幕在哪個桌面時用。
     @objc private func moveToCurrentSpace() {
         if isCollapsed {
-            iconPanel.orderOut(nil)
-            iconPanel.orderFrontRegardless()
+            bringToActiveSpace([iconPanel]) { self.iconPanel.orderFrontRegardless() }
         } else {
-            panel.orderOut(nil)
-            controlPanel.orderOut(nil)
-            showPanels()
+            bringToActiveSpace([panel, controlPanel]) { self.showPanels() }
         }
         if settingsPanel.isVisible {
-            settingsPanel.orderOut(nil)
-            settingsPanel.orderFrontRegardless()
+            bringToActiveSpace([settingsPanel]) { self.settingsPanel.orderFrontRegardless() }
         }
         log.info("搬到目前的桌面")
     }
