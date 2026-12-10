@@ -22,8 +22,8 @@ cp -R dist/LiveCaption.app "$DEST"
 echo
 echo "完成。接下來："
 echo "  1. 用 Spotlight（⌘空白）搜尋「LiveCaption」開啟，或：open -a LiveCaption"
-echo "  2. 它只待在選單列，不佔 Dock"
-echo "  3. 要開機自動啟動：選單列 →「登入時自動啟動」"
+echo "  2. 它會出現在 Dock，選單列也有圖示"
+echo "  3. 要開機自動啟動：控制列齒輪 → 設定 →「登入時自動啟動」"
 
 if [ -n "$IDENTITY_USED" ]; then
     echo

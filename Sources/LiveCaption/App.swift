@@ -597,15 +597,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 沒釘選時，切回桌面後系統會把作用中 app 的視窗疊到最上面，
     /// 而本 app 永遠不是作用中的，字幕就掉到下層。離開前字幕在最上層的話，排回前面。
     /// 系統的重排可能在通知之後才發生，所以稍後再排一次。
+    ///
+    /// 事後再排回前面會閃一下（錄影可見：切回來後字幕被蓋住約 0.2 秒才又浮上來）。
+    /// 所以改成離開桌面時就先把字幕升到 .floating 撐著，系統的重排蓋不過它；
+    /// 回來後等重排結束，再降回 .normal 並排到最前面，之後才能照常被其他 app 蓋住。
     private func restoreStackingAfterSpaceChange() {
-        guard !overlay.pinnedOnTop, !isCollapsed, captionWasOnTop,
-              panel.isVisible, panel.isOnActiveSpace else { return }
-        showPanels()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, self.panel.isOnActiveSpace else { return }
+        guard !overlay.pinnedOnTop, !isCollapsed, panel.isVisible else { return }
+        if !panel.isOnActiveSpace {
+            // 離開字幕所在的桌面。
+            if captionWasOnTop { setPanelsLevel(.floating) }
+            return
+        }
+        // 回到字幕所在的桌面。
+        guard panel.level == .floating else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, !self.overlay.pinnedOnTop, self.panel.level == .floating else { return }
+            self.setPanelsLevel(.normal)
             self.showPanels()
         }
-        log.info("切回桌面：字幕排回最上層")
+        log.info("切回桌面：字幕維持在最上層")
+    }
+
+    private func setPanelsLevel(_ level: NSWindow.Level) {
+        panel.level = level
+        controlPanel.level = level
     }
 
     /// 把視窗搬到目前的桌面。orderOut＋orderFront 實測沒用：.managed 視窗會記得自己的桌面，
