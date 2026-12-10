@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 縮小後的小圖標視窗。字幕和控制面板都收起來時，只剩它在畫面上。
     private var iconPanel: NSPanel!
     private var isCollapsed = false
+    /// 設定視窗。獨立出來，往後設定變多也不會擠到控制列。
+    private var settingsPanel: NSPanel!
+    /// 設定視窗是否已經擺過位置。第一次打開時放在字幕旁邊，之後尊重使用者拖到的地方。
+    private var settingsPositioned = false
     /// 按鈕提示浮窗：獨立視窗才能浮出控制列範圍、跟著滑鼠走。
     private var tooltipPanel: NSPanel!
     private var tooltipHost: NSHostingView<TooltipView>!
@@ -28,9 +32,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let overlay = OverlayState()
     private let log = AppLog("ui")
 
-    /// 字幕條的固定高度。內容超過就從頂端裁掉——最新的字幕在底部，
-    /// 被裁掉的是本來就該淡出的舊句子。
-    private let panelHeight: CGFloat = 400
+    /// 字幕面板的大小，使用者拖邊框調整，存在 UserDefaults。寬度控制列跟著用。
+    private var captionWidth: CGFloat = 900
+    private var captionHeight: CGFloat = 220
+    private let minCaptionWidth: CGFloat = 480
+    private let minCaptionHeight: CGFloat = 80
+    /// 開始調整大小時的控制面板位置與字幕高度；拖曳中的位移都相對於它。
+    private var resizeStart: (control: NSRect, height: CGFloat)?
+    private enum SizeKeys {
+        static let width = "captionPanelWidth"
+        static let height = "captionPanelHeight"
+    }
     /// 控制面板的高度由 SwiftUI 內容回報（打開設定列會變高）。
     private var controlHeight: CGFloat = 36
     /// 開始拖曳時控制面板的位置；拖曳中的位移都相對於它。
@@ -41,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pointerTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let defaults = UserDefaults.standard
+        if let width = defaults.object(forKey: SizeKeys.width) as? Double { captionWidth = width }
+        if let height = defaults.object(forKey: SizeKeys.height) as? Double { captionHeight = height }
         makePanels()
         makeStatusItem()
         positionPanel()
@@ -87,20 +102,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makePanels() {
-        panel = makeOverlayPanel(height: panelHeight)
+        panel = makeOverlayPanel(height: captionHeight)
         controlPanel = makeOverlayPanel(height: controlHeight)
 
         let actions = PanelActions(
             recenter: { [weak self] in self?.recenter() },
             revealTranscripts: { [weak self] in self?.revealTranscripts() },
             revealLog: { [weak self] in self?.revealLog() },
-            toggleLoginItem: { [weak self] in self?.toggleLoginItem() ?? false },
+            toggleSettings: { [weak self] in self?.toggleSettings() },
             quit: { [weak self] in self?.quit() },
-            beginDrag: { [weak self] in self?.dragOrigin = self?.controlPanel.frame.origin },
-            drag: { [weak self] offset in
-                guard let self, let origin = dragOrigin else { return }
-                layout(at: NSPoint(x: origin.x + offset.width, y: origin.y + offset.height))
-            },
+            beginDrag: { [weak self] in self?.beginDrag() },
+            drag: { [weak self] offset in self?.drag(offset) },
             contentHeightChanged: { [weak self] height in self?.setControlHeight(height) },
             collapse: { [weak self] in self?.collapse() },
             hideButtonFrameChanged: { [weak self] rect in self?.hideButtonRect = rect },
@@ -110,9 +122,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
         // 預設會依 intrinsicContentSize 調整視窗，和固定高度的字幕條互相
         // 拉扯，實測會把視窗撐到 2712 點高並讓 origin.y 變負跑出螢幕。
+        let captionActions = CaptionPanelActions(
+            beginDrag: { [weak self] in self?.beginDrag() },
+            drag: { [weak self] offset in self?.drag(offset) },
+            beginResize: { [weak self] in self?.beginResize() },
+            resize: { [weak self] edges, offset in self?.resize(edges, offset) },
+            endResize: { [weak self] in self?.endResize() }
+        )
         let captionHost = NSHostingView(rootView: RootView(
             controller: controller,
             overlay: overlay,
+            actions: captionActions,
             setClickThrough: { [weak self] value in
                 self?.panel.ignoresMouseEvents = value
                 self?.updateStatusIcon()
@@ -142,6 +162,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         iconHost.sizingOptions = []
         iconPanel.contentView = iconHost
 
+        makeSettingsPanel()
+
         tooltipPanel = makeOverlayPanel(height: 24)
         // 提示框自己不能接滑鼠，否則它蓋到按鈕時會搶走 hover、開始閃爍。
         tooltipPanel.ignoresMouseEvents = true
@@ -151,6 +173,96 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 視窗大小仍由 showTooltip 自己設定。
         tooltipHost.sizingOptions = [.intrinsicContentSize]
         tooltipPanel.contentView = tooltipHost
+    }
+
+    /// 設定視窗用系統的 HUD 樣式：有標題列可以拖、有關閉鈕，深色外觀跟字幕搭。
+    /// 仍然是 nonactivatingPanel，調設定不會讓影片失焦；becomesKeyOnlyIfNeeded
+    /// 讓它不會把鍵盤搶走（空白鍵還是給影片播放器）。
+    private func makeSettingsPanel() {
+        settingsPanel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 400),
+            styleMask: [.titled, .closable, .utilityWindow, .hudWindow, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        settingsPanel.title = "即時字幕設定"
+        // 要蓋在字幕面板（.statusBar）之上，否則兩者重疊時設定會被擋住。
+        settingsPanel.level = .statusBar
+        settingsPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        settingsPanel.hidesOnDeactivate = false
+        settingsPanel.isReleasedWhenClosed = false
+        settingsPanel.becomesKeyOnlyIfNeeded = true
+        settingsPanel.delegate = self
+        let host = NSHostingView(rootView: SettingsView(
+            overlay: overlay,
+            setLoginItem: { [weak self] enabled in self?.setLoginItem(enabled) ?? false }
+        ))
+        // 留 intrinsicContentSize 才量得到 fittingSize；視窗大小由 showSettings 自己設。
+        host.sizingOptions = [.intrinsicContentSize]
+        settingsPanel.contentView = host
+    }
+
+    private func toggleSettings() {
+        settingsPanel.isVisible ? settingsPanel.close() : showSettings()
+    }
+
+    private func showSettings() {
+        // 可能在系統設定裡被改掉，每次打開都重讀。
+        overlay.loginItemEnabled = SMAppService.mainApp.status == .enabled
+        if let host = settingsPanel.contentView {
+            host.layoutSubtreeIfNeeded()
+            settingsPanel.setContentSize(host.fittingSize)
+        }
+        if !settingsPositioned {
+            // 第一次：右下角對齊字幕面板右上角，放不下就夾回螢幕裡。
+            let size = settingsPanel.frame.size
+            var origin = NSPoint(x: panel.frame.maxX - size.width, y: panel.frame.maxY + 8)
+            if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+                origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
+                origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
+            }
+            settingsPanel.setFrameOrigin(origin)
+            settingsPositioned = true
+        }
+        settingsPanel.orderFrontRegardless()
+        overlay.settingsVisible = true
+    }
+
+    // MARK: - 拖曳與調整大小
+
+    private func beginDrag() { dragOrigin = controlPanel.frame.origin }
+
+    private func drag(_ offset: CGSize) {
+        guard let origin = dragOrigin else { return }
+        layout(at: NSPoint(x: origin.x + offset.width, y: origin.y + offset.height))
+    }
+
+    private func beginResize() { resizeStart = (controlPanel.frame, captionHeight) }
+
+    /// 底邊貼著控制面板不動；拉左邊時右邊不動，所以 x 要跟著寬度回推。
+    private func resize(_ edges: ResizeEdges, _ offset: CGSize) {
+        guard let start = resizeStart else { return }
+        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 4000, height: 4000)
+        var width = start.control.width
+        if edges.contains(.right) { width += offset.width }
+        if edges.contains(.left) { width -= offset.width }
+        width = min(max(width, minCaptionWidth), visible.width)
+        var height = start.height
+        if edges.contains(.top) { height += offset.height }
+        height = min(max(height, minCaptionHeight),
+                     max(minCaptionHeight, visible.maxY - start.control.maxY))
+        captionWidth = width
+        captionHeight = height
+        let x = edges.contains(.left) ? start.control.maxX - width : start.control.minX
+        layout(at: NSPoint(x: x, y: start.control.minY))
+    }
+
+    private func endResize() {
+        resizeStart = nil
+        UserDefaults.standard.set(Double(captionWidth), forKey: SizeKeys.width)
+        UserDefaults.standard.set(Double(captionHeight), forKey: SizeKeys.height)
+        log.info("字幕面板大小 = \(Int(captionWidth))x\(Int(captionHeight))")
     }
 
     /// 按鈕中心點相對於控制面板左下角的位移（AppKit 座標，y 往上）。
@@ -172,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         iconPanel.setFrameOrigin(NSPoint(x: control.x + offset.dx - iconSize / 2,
                                          y: control.y + offset.dy - iconSize / 2))
         isCollapsed = true
+        settingsPanel.close()
         hidePanels()
         iconPanel.orderFrontRegardless()
         log.info("縮成小圖標")
@@ -193,30 +306,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func positionPanel() {
         guard let screen = NSScreen.main else { return }
         let visible = screen.visibleFrame
-        let width = min(900, visible.width * 0.72)
-        controlPanel.setFrame(
-            NSRect(x: visible.midX - width / 2, y: visible.minY + 24,
-                   width: width, height: controlHeight),
-            display: false
-        )
-        layout(at: controlPanel.frame.origin)
+        captionWidth = min(max(captionWidth, minCaptionWidth), visible.width)
+        captionHeight = min(captionHeight, visible.height - controlHeight - 24)
+        layout(at: NSPoint(x: visible.midX - captionWidth / 2, y: visible.minY + 24))
     }
 
     /// 以控制面板左下角為基準，控制面板在下、字幕緊貼在它上面。
     /// 兩個視窗的位置都只從這裡算，拖曳時才會一起移動、不會錯開。
     private func layout(at origin: NSPoint) {
-        let width = controlPanel.frame.width
         controlPanel.setFrame(
-            NSRect(x: origin.x, y: origin.y, width: width, height: controlHeight),
+            NSRect(x: origin.x, y: origin.y, width: captionWidth, height: controlHeight),
             display: true
         )
         panel.setFrame(
-            NSRect(x: origin.x, y: origin.y + controlHeight, width: width, height: panelHeight),
+            NSRect(x: origin.x, y: origin.y + controlHeight,
+                   width: captionWidth, height: captionHeight),
             display: true
         )
     }
 
-    /// 控制面板內容變高（打開設定列）時，底邊不動、往上長，字幕跟著往上推。
+    /// 控制面板內容變高時，底邊不動、往上長，字幕跟著往上推。
     private func setControlHeight(_ height: CGFloat) {
         let rounded = ceil(height) + 4
         guard abs(rounded - controlHeight) > 0.5 else { return }
@@ -295,11 +404,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mouse = NSEvent.mouseLocation
         var inside = false
         if !isCollapsed && controlPanel.isVisible {
-            // 字幕視窗固定 400 點高、內容貼底，只算有字幕的那一段。
-            let frame = panel.frame
-            let height = min(overlay.captionContentHeight, frame.height)
-            let caption = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: height)
-            inside = caption.contains(mouse) || controlPanel.frame.contains(mouse)
+            // 字幕面板現在整塊都是內容，直接看視窗範圍。
+            // 調設定時游標在設定視窗上，也要算「在 app 上」，否則一邊拉滑桿一邊在退淡、看不出效果。
+            inside = panel.frame.contains(mouse) || controlPanel.frame.contains(mouse)
+                || (settingsPanel.isVisible && settingsPanel.frame.contains(mouse))
         }
         if inside != overlay.pointerInside {
             overlay.pointerInside = inside
@@ -406,14 +514,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// SMAppService 要求 app 位在 /Applications，而且 bundle id 要穩定。
     /// 回傳變更後是否為開啟。
-    private func toggleLoginItem() -> Bool {
+    private func setLoginItem(_ enabled: Bool) -> Bool {
         let service = SMAppService.mainApp
         defer { log.info("登入時自動啟動 = \(service.status == .enabled)") }
+        guard enabled != (service.status == .enabled) else { return enabled }
         do {
-            if service.status == .enabled {
-                try service.unregister()
-            } else {
+            if enabled {
                 try service.register()
+            } else {
+                try service.unregister()
             }
         } catch {
             let alert = NSAlert()
@@ -441,16 +550,35 @@ extension AppDelegate: NSMenuDelegate {
     }
 }
 
+extension AppDelegate: NSWindowDelegate {
+    /// 設定視窗按關閉鈕時，控制列的齒輪按鈕要跟著取消亮起。
+    func windowWillClose(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            if (notification.object as? NSPanel) === settingsPanel {
+                overlay.settingsVisible = false
+            }
+        }
+    }
+}
+
 /// 字幕外觀狀態。放在 AppDelegate 擁有的物件裡，而不是 View 的 @State，
 /// 這樣選單列和控制面板改的是同一份，兩個視窗也都看得到。
 @Observable
 @MainActor
 final class OverlayState {
     var clickThrough = false
+    /// 設定視窗是否開著。控制列的齒輪按鈕據此亮起。
+    var settingsVisible = false
+    /// 登入時自動啟動。真正的狀態在 SMAppService，這裡是給設定畫面顯示用的副本。
+    var loginItemEnabled = false
 
     static let defaultBackgroundOpacity = 0.78
     static let defaultTextOpacity = 1.0
     static let defaultControlOpacity = 1.0
+    static let defaultFontSize = 17.0
+    /// 游標離開時：背景全透明、文字退到 20%，淡但還讀得到。
+    static let defaultFadedBackgroundOpacity = 0.0
+    static let defaultFadedTextOpacity = 0.2
 
     /// 字幕底色的不透明度，0 是完全透明。
     var backgroundOpacity: Double {
@@ -465,11 +593,26 @@ final class OverlayState {
         didSet { UserDefaults.standard.set(controlOpacity, forKey: Keys.control) }
     }
 
+    /// 原文字級；譯文比它大 3 pt。
+    var fontSize: Double {
+        didSet { UserDefaults.standard.set(fontSize, forKey: Keys.fontSize) }
+    }
+    /// 游標離開時的字幕背景與文字不透明度。
+    var fadedBackgroundOpacity: Double {
+        didSet { UserDefaults.standard.set(fadedBackgroundOpacity, forKey: Keys.fadedBackground) }
+    }
+    var fadedTextOpacity: Double {
+        didSet { UserDefaults.standard.set(fadedTextOpacity, forKey: Keys.fadedText) }
+    }
+
     private enum Keys {
         static let background = "captionBackgroundOpacity"
         static let text = "captionTextOpacity"
         static let control = "controlPanelOpacity"
         static let fade = "fadeWhenPointerAway"
+        static let fontSize = "captionFontSize"
+        static let fadedBackground = "fadedBackgroundOpacity"
+        static let fadedText = "fadedTextOpacity"
     }
 
     init() {
@@ -481,18 +624,17 @@ final class OverlayState {
         controlOpacity = defaults.object(forKey: Keys.control) as? Double
             ?? Self.defaultControlOpacity
         fadeWhenPointerAway = defaults.object(forKey: Keys.fade) as? Bool ?? true
+        fontSize = defaults.object(forKey: Keys.fontSize) as? Double ?? Self.defaultFontSize
+        fadedBackgroundOpacity = defaults.object(forKey: Keys.fadedBackground) as? Double
+            ?? Self.defaultFadedBackgroundOpacity
+        fadedTextOpacity = defaults.object(forKey: Keys.fadedText) as? Double
+            ?? Self.defaultFadedTextOpacity
     }
 
     /// 游標是否在字幕或控制面板上。由 AppDelegate 輪詢游標位置更新，不存檔。
     /// 看影片時游標不在上面，字幕就退到最淡，盡量不擋畫面；
     /// 游標移過來（要操作或要讀）才回到滑桿設定的明暗度。
     var pointerInside = true
-    /// 字幕內容實際佔的高度（從字幕視窗底邊往上算）。字幕視窗固定 400 點高，
-    /// 上半部大多是透明的空白，游標經過那裡不該算「碰到 app」。
-    var captionContentHeight: CGFloat = 0
-
-    /// 游標離開時的文字不透明度：沿用滑桿下限，淡但還讀得到。
-    static let idleTextOpacity = 0.2
 
     /// 「游標離開時退淡」開關。有人看影片時想一直看清楚字幕，所以做成可關。
     var fadeWhenPointerAway: Bool {
@@ -502,17 +644,22 @@ final class OverlayState {
     /// 退淡是否正在生效。
     private var faded: Bool { fadeWhenPointerAway && !pointerInside }
 
-    /// 畫面實際使用的值：游標在 app 上（或關了退淡）時用設定值，
-    /// 否則背景全透明、文字退到下限。
-    var displayedBackgroundOpacity: Double { faded ? 0 : backgroundOpacity }
+    /// 畫面實際使用的值：游標在 app 上（或關了退淡）時用一般設定，
+    /// 否則用退淡設定。取 min：退淡設定調得比一般設定還深時，「變淡」不該反而變深。
+    var displayedBackgroundOpacity: Double {
+        faded ? min(backgroundOpacity, fadedBackgroundOpacity) : backgroundOpacity
+    }
     var displayedTextOpacity: Double {
-        faded ? min(textOpacity, Self.idleTextOpacity) : textOpacity
+        faded ? min(textOpacity, fadedTextOpacity) : textOpacity
     }
 
-    func resetOpacity() {
+    func resetAppearance() {
         backgroundOpacity = Self.defaultBackgroundOpacity
         textOpacity = Self.defaultTextOpacity
         controlOpacity = Self.defaultControlOpacity
+        fontSize = Self.defaultFontSize
+        fadedBackgroundOpacity = Self.defaultFadedBackgroundOpacity
+        fadedTextOpacity = Self.defaultFadedTextOpacity
     }
 }
 
@@ -521,8 +668,8 @@ struct PanelActions {
     var recenter: () -> Void
     var revealTranscripts: () -> Void
     var revealLog: () -> Void
-    /// 回傳切換後是否為開啟。
-    var toggleLoginItem: () -> Bool
+    /// 打開或關閉設定視窗。
+    var toggleSettings: () -> Void
     var quit: () -> Void
     /// 拖曳控制列：開始時記下位置，之後傳入相對於起點的螢幕位移。
     var beginDrag: () -> Void
@@ -541,10 +688,11 @@ struct PanelActions {
 private struct RootView: View {
     let controller: CaptionController
     @Bindable var overlay: OverlayState
+    let actions: CaptionPanelActions
     let setClickThrough: (Bool) -> Void
 
     var body: some View {
-        CaptionOverlayView(controller: controller, overlay: overlay)
+        CaptionOverlayView(controller: controller, overlay: overlay, actions: actions)
             .onChange(of: overlay.clickThrough) { _, newValue in setClickThrough(newValue) }
     }
 }

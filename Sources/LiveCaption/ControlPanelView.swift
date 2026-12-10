@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
 
 /// 字幕下方的控制面板，住在自己的 NSPanel 裡。
@@ -13,20 +12,13 @@ struct ControlPanelView: View {
     @Bindable var overlay: OverlayState
     var actions: PanelActions
 
-    @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
-    @State private var showSettings = false
     /// 滑鼠正停在哪個控制列按鈕上（用 help 文字當識別）。
     @State private var hoveredHelp: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if showSettings {
-                settingsRow
-            }
-            controlBar
-        }
+        controlBar
         // 取自然高度，回報給 AppDelegate 調整視窗高度（往上長、底邊不動）。
-        // 整個控制面板一起淡化（含設定列），拉滑桿時當場看得到效果。
+        // 整個控制面板一起淡化，在設定面板拉滑桿時當場看得到效果。
         .opacity(overlay.controlOpacity)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -64,13 +56,12 @@ struct ControlPanelView: View {
             divider
 
             // 內容
-            button("doc.on.doc", help: "複製畫面上的字幕") {
-                copyToPasteboard(controller.visibleTranscriptText())
+            button("doc.on.doc", help: "複製全部字幕紀錄") {
+                copyToPasteboard(controller.historyText())
             }
-            button("doc.on.clipboard", help: "複製這一輪的全部字幕") {
+            button("doc.on.clipboard", help: "複製這一輪的逐字稿（已分段）") {
                 copyToPasteboard(controller.fullTranscriptText())
             }
-            button("eraser", help: "清除字幕") { controller.clear() }
             button("folder", help: "打開逐字稿資料夾") { actions.revealTranscripts() }
 
             divider
@@ -83,20 +74,18 @@ struct ControlPanelView: View {
                    isOn: overlay.clickThrough) {
                 overlay.clickThrough.toggle()
             }
-            button("slider.horizontal.3", help: showSettings ? "收起設定" : "設定（透明度）",
-                   isOn: showSettings) {
-                showSettings.toggle()
+            button("gearshape", help: overlay.settingsVisible ? "關閉設定" : "設定",
+                   isOn: overlay.settingsVisible) {
+                actions.toggleSettings()
             }
-            button("arrow.down.to.line.compact", help: "移回螢幕底部置中") { actions.recenter() }
+            // 原本的 arrow.down.to.line 看起來像「下載」，改成螢幕下方三分之一亮起的圖樣。
+            button("rectangle.bottomthird.inset.filled", help: "移回螢幕底部置中") {
+                actions.recenter()
+            }
 
             divider
 
             // App
-            button("person.crop.circle.badge.clock",
-                   help: loginItemEnabled ? "登入時自動啟動：開" : "登入時自動啟動：關",
-                   isOn: loginItemEnabled) {
-                loginItemEnabled = actions.toggleLoginItem()
-            }
             button("doc.text.magnifyingglass", help: "打開記錄檔") { actions.revealLog() }
 
             Spacer(minLength: 8)
@@ -120,59 +109,13 @@ struct ControlPanelView: View {
         .padding(.vertical, 7)
         .background { WindowDragArea(actions: actions) }
         .background(.black.opacity(0.75), in: .rect(cornerRadius: 9))
-        // 可能在別處（例如系統設定）被改掉，每次出現都重讀一次。
-        .onAppear { loginItemEnabled = SMAppService.mainApp.status == .enabled }
-    }
-
-    // MARK: - 設定
-
-    private var settingsRow: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "slider.horizontal.3")
-                .foregroundStyle(.white.opacity(0.7))
-            opacitySlider("字幕背景", value: $overlay.backgroundOpacity, range: 0...1)
-            opacitySlider("字幕文字", value: $overlay.textOpacity, range: 0.2...1)
-            opacitySlider("控制面板", value: $overlay.controlOpacity, range: 0.3...1)
-            // 不用 .help：nonactivatingPanel 不會顯示系統 tooltip，文字直接寫清楚。
-            Toggle("游標離開時變淡", isOn: $overlay.fadeWhenPointerAway)
-                .toggleStyle(.checkbox)
-                .fixedSize()
-            Spacer(minLength: 8)
-            Button("重設") { overlay.resetOpacity() }
-                .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.white.opacity(0.15), in: .rect(cornerRadius: 5))
-        }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background { WindowDragArea(actions: actions) }
-        .background(.black.opacity(0.75), in: .rect(cornerRadius: 9))
-    }
-
-    private func opacitySlider(_ title: String, value: Binding<Double>,
-                               range: ClosedRange<Double>) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-            Slider(value: value, in: range)
-                .controlSize(.small)
-                .frame(width: 110)
-            Text("\(Int((value.wrappedValue * 100).rounded()))%")
-                .monospacedDigit()
-                .frame(width: 36, alignment: .trailing)
-                .foregroundStyle(.white.opacity(0.7))
-        }
     }
 
     // MARK: - 元件
 
     private var translationHelp: String {
         guard controller.source.needsTranslation else { return "中文語音不需翻譯" }
-        return controller.translationEnabled ? "翻譯成中文：開（切換會重啟字幕）" : "翻譯成中文：關（切換會重啟字幕）"
+        return controller.translationEnabled ? "翻譯成中文：開" : "翻譯成中文：關"
     }
 
     /// 只有兩種語言，直接做成切換鈕；顯示的是目前在聽的語言。
@@ -181,7 +124,7 @@ struct ControlPanelView: View {
         let current = controller.source
         let next = all[(all.firstIndex(of: current)! + 1) % all.count]
         return button(text: current == .english ? "EN" : "中",
-                      help: "目前聽\(current.title)，按一下改聽\(next.title)（會重啟字幕）") {
+                      help: "目前聽\(current.title)，按一下改聽\(next.title)（字幕紀錄會保留）") {
             Task { await controller.setSource(next) }
         }
     }

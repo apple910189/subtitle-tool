@@ -26,7 +26,8 @@ final class CaptionController {
 
     // MARK: - UI 讀的狀態
 
-    /// 畫面上那幾行。只留最近幾句，完整內容在 `records` 和逐字稿檔案裡。
+    /// 字幕面板上的歷史，可以用滾輪往回看。
+    /// 停止、切換語言或翻譯都不清空——只有關掉 app 才重來；這一輪的分段逐字稿另外在 `records`。
     private(set) var lines: [Line] = []
     /// 還在變動中的那一句，灰字顯示。
     private(set) var volatileText: String = ""
@@ -69,8 +70,8 @@ final class CaptionController {
 
     var sourceLanguage: Locale.Language { source.language }
     var targetLanguage = Locale.Language(identifier: "zh-Hant-TW")
-    /// 畫面上保留幾行定稿字幕。
-    var maxLines = 3
+    /// 面板保留的歷史句數上限。一小時大約幾百句，上限只是防止開著好幾天把記憶體吃光。
+    var historyLimit = 2000
 
     /// 關掉就只顯示語音轉出來的原文，不翻譯也不會去碰語言包。
     private(set) var translationEnabled = true
@@ -123,8 +124,9 @@ final class CaptionController {
 
     // MARK: - 設定
 
-    /// 切換翻譯。執行中切換會重啟字幕——翻譯引擎必須在開始時就決定要不要
+    /// 切換翻譯。執行中切換會在內部重開辨識流程——翻譯引擎必須在開始時就決定要不要
     /// 初始化（關掉時連語言包下載提示都不該跳），中途接上沒有乾淨的做法。
+    /// 面板上的歷史不受影響，看起來就像字幕一路沒斷。
     func setTranslationEnabled(_ enabled: Bool) async {
         guard enabled != translationEnabled else { return }
         translationEnabled = enabled
@@ -134,8 +136,8 @@ final class CaptionController {
         await start()
     }
 
-    /// 切換要聽的語言。執行中切換會重啟字幕——辨識器在建立時就綁定語言，
-    /// 而且不同語言要用不同的語音模型。
+    /// 切換要聽的語言。執行中切換會在內部重開辨識流程——辨識器在建立時就綁定語言，
+    /// 而且不同語言要用不同的語音模型。面板上的歷史保留。
     func setSource(_ newSource: SourceLanguage) async {
         guard newSource != source else { return }
         source = newSource
@@ -155,7 +157,8 @@ final class CaptionController {
             return
         }
 
-        lines.removeAll()
+        // lines 不清：使用者要的是整個 app 開著期間的歷史，切換語言也不該讓字幕消失。
+        // records 是這一輪逐字稿的內容，跟著新檔案重來。
         records.removeAll()
         paragraphStarts.removeAll()
         openParagraphStart = 0
@@ -284,8 +287,8 @@ final class CaptionController {
         log.info("定稿第 \(records.count + 1) 句（\(segment.text.count) 字）")
 
         lines.append(line)
-        if lines.count > maxLines {
-            lines.removeFirst(lines.count - maxLines)
+        if lines.count > historyLimit {
+            lines.removeFirst(lines.count - historyLimit)
         }
         var pause: TimeInterval?
         if let start = segment.speechStart, let previousEnd = records.last?.speechEnd {
@@ -306,7 +309,7 @@ final class CaptionController {
             transcriptDirty = true
         }
         guard let index = lines.firstIndex(where: { $0.id == id }) else {
-            // 譯文回來時原句已經捲出畫面了，但逐字稿還是收得到。
+            // 原句已經超出歷史上限被丟掉了，但逐字稿還是收得到。
             return
         }
         log.info("譯文填入第 \(index + 1) 行（\(translated.count) 字）")
@@ -320,11 +323,6 @@ final class CaptionController {
     func runTranslation(with session: TranslationSession) async {
         guard let translation else { return }
         await translation.run(with: session)
-    }
-
-    func clear() {
-        lines.removeAll()
-        volatileText = ""
     }
 
     // MARK: - 逐字稿
@@ -437,8 +435,8 @@ final class CaptionController {
 
     // MARK: - 複製
 
-    /// 畫面上看得到的那幾行，純文字。
-    func visibleTranscriptText() -> String {
+    /// 面板上的全部歷史，純文字（跨越語言切換）。
+    func historyText() -> String {
         linesAsText(lines)
     }
 

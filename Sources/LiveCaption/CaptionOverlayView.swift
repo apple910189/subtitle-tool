@@ -2,57 +2,147 @@ import AppKit
 import SwiftUI
 import Translation
 
-/// 浮在所有視窗之上的字幕條。
+/// 字幕面板：一塊有底色、可拖曳、可調整大小的面板，裡面是可以用滾輪往回看的字幕歷史。
 ///
 /// 版面由下往上長：新的字幕出現在底部，舊的往上推，眼睛不用追著文字跑。
+/// 平常自動跟著最新一句；往上捲去看舊的時就停住不跳，捲回底部才恢復跟隨。
 ///
-/// 防截斷的責任放在每個 Text 自己的 fixedSize 上，不是靠改視窗大小。
+/// 視窗大小只由 AppDelegate 決定（使用者拖邊框），SwiftUI 不去驅動它。
 /// 中間一度做成「量內容高度再去調整 NSPanel」，結果跟 NSHostingView
-/// 自己的 sizing 打架：高度一次算到 2712 點、視窗 y 變成負的跑出螢幕，
-/// hover 顯示控制列還會觸發「改高度 → 滑鼠脫離 → 收起控制列 → 再改回去」
-/// 的震盪。視窗維持固定高度就沒有這些問題。
+/// 自己的 sizing 打架：高度一次算到 2712 點、視窗 y 變成負的跑出螢幕。
 ///
 /// 控制面板在另一個視窗（ControlPanelView），這樣字幕可以讓滑鼠穿透、控制面板照樣能按。
 struct CaptionOverlayView: View {
 
     @Bindable var controller: CaptionController
-    /// 透明度存在這裡；控制面板負責改。
+    /// 透明度、字級存在這裡；設定面板負責改。
     var overlay: OverlayState
+    var actions: CaptionPanelActions
+
+    @State private var position = ScrollPosition(edge: .bottom)
+    /// 是否跟著最新一句捲動。使用者往上捲就關掉，捲回底部再打開。
+    @State private var followLatest = true
+    /// 捲動區可見高度。內容不滿一頁時用來把字幕推到底部。
+    @State private var viewportHeight: CGFloat = 0
+
+    /// 用來判斷捲動是使用者造成的，還是內容變多造成的。
+    private struct ScrollMetrics: Equatable {
+        var offset: CGFloat
+        var contentHeight: CGFloat
+        var containerHeight: CGFloat
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(controller.lines) { line in
-                captionBubble(original: line.original, translated: line.translated, dimmed: false)
-            }
-
-            if !controller.volatileText.isEmpty {
-                captionBubble(original: controller.volatileText, translated: nil, dimmed: true)
-            }
-
-            // 狀態列固定在最底部，緊貼下方的控制面板。
+        VStack(alignment: .leading, spacing: 0) {
+            history
             statusRow
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 2)
-        // 回報內容高度，AppDelegate 判斷游標是否碰到字幕時只算有內容的部分。
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            overlay.captionContentHeight = height
-        }
-        // 沒有 Spacer：VStack 取自然高度，外層 frame 把它推到底部。
-        // 當初那個 Spacer 的擴展優先於 Text 換行，才害長句被截斷。
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        .animation(.easeOut(duration: 0.15), value: controller.lines.count)
+        .background(.black.opacity(overlay.displayedBackgroundOpacity),
+                    in: .rect(cornerRadius: 12))
+        // 面板空白處（捲動區外的邊）也能拖。放在底色之後、內容之下。
+        .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
+        .overlay { resizeHandles }
         .animation(.easeInOut(duration: 0.25), value: overlay.pointerInside)
         // 語言包沒下載時，這個 modifier 會讓系統跳出下載提示。
         // 這個 closure 會一直跑到字幕停止：session 不能帶出去用，
-        // 所以翻譯迴圈本身就住在這裡面。
+        // 所以翻譯迴圈本身就住在這裡面。這個 view 一直存在，不能搬到會消失的子 view。
         .translationTask(controller.pendingTranslationConfiguration) { session in
             await controller.runTranslation(with: session)
         }
     }
 
-    // MARK: - 元件
+    // MARK: - 歷史
+
+    private var history: some View {
+        ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(controller.lines) { line in
+                    CaptionRow(original: line.original, translated: line.translated,
+                               dimmed: false, overlay: overlay,
+                               historyText: controller.historyText,
+                               transcriptText: controller.fullTranscriptText)
+                }
+                if !controller.volatileText.isEmpty {
+                    CaptionRow(original: controller.volatileText, translated: nil,
+                               dimmed: true, overlay: overlay,
+                               historyText: controller.historyText,
+                               transcriptText: controller.fullTranscriptText)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            // 內容不滿一頁時貼底，跟原本「新字幕在底部」的習慣一致。
+            .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottomLeading)
+            // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。
+            // 必須放在捲動內容裡：放在 ScrollView 後面的話，點擊會被 NSScrollView 先接走。
+            .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
+        }
+        .scrollPosition($position)
+        .scrollIndicators(.automatic)
+        .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+            ScrollMetrics(offset: geometry.contentOffset.y,
+                          contentHeight: geometry.contentSize.height,
+                          containerHeight: geometry.containerSize.height)
+        } action: { old, new in
+            viewportHeight = new.containerHeight
+            let atBottom = new.offset + new.containerHeight >= new.contentHeight - 24
+            let sameSize = old.contentHeight == new.contentHeight
+                && old.containerHeight == new.containerHeight
+            if atBottom {
+                followLatest = true
+            } else if sameSize && new.offset < old.offset {
+                // 內容大小沒變、位置往上：只可能是使用者自己捲的。
+                // 內容變多造成的「不在底部」不能算，否則一來新字幕就停止跟隨。
+                followLatest = false
+            }
+            if !sameSize && followLatest {
+                position.scrollTo(edge: .bottom)
+            }
+        }
+    }
+
+    // MARK: - 調整大小
+
+    /// 上、左、右三邊和兩個上角可以拖。底邊貼著控制面板，不開放。
+    private var resizeHandles: some View {
+        let edge: CGFloat = 6
+        let corner: CGFloat = 14
+        return ZStack {
+            VStack {
+                handle(.top).frame(height: edge).padding(.horizontal, corner)
+                Spacer()
+            }
+            HStack {
+                handle(.left).frame(width: edge).padding(.top, corner)
+                Spacer()
+                handle(.right).frame(width: edge).padding(.top, corner)
+            }
+            VStack {
+                HStack {
+                    handle([.top, .left]).frame(width: corner, height: corner)
+                    Spacer()
+                    ZStack {
+                        // 右上角畫一個看得見的握把，游標在 app 上時才出現，提示「這裡可以拉」。
+                        ResizeGrip()
+                            .opacity(overlay.pointerInside ? 0.6 : 0)
+                            .allowsHitTesting(false)
+                        handle([.top, .right])
+                    }
+                    .frame(width: corner, height: corner)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private func handle(_ edges: ResizeEdges) -> some View {
+        ResizeHandle(edges: edges,
+                     onBegin: actions.beginResize,
+                     onResize: { actions.resize(edges, $0) },
+                     onEnd: actions.endResize)
+    }
+
+    // MARK: - 狀態
 
     @ViewBuilder
     private var statusRow: some View {
@@ -78,52 +168,201 @@ struct CaptionOverlayView: View {
         }
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(tint)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.black.opacity(0.7), in: .rect(cornerRadius: 9))
+        .opacity(overlay.displayedTextOpacity)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+        .allowsHitTesting(false)
     }
+}
 
-    /// 一句字幕：上面原文、下面譯文。兩者都要能自由換行。
-    private func captionBubble(original: String, translated: String?, dimmed: Bool) -> some View {
+/// 字幕面板上需要 AppKit 才做得到的動作（搬視窗、改視窗大小），由 AppDelegate 提供。
+struct CaptionPanelActions {
+    var beginDrag: () -> Void
+    var drag: (CGSize) -> Void
+    var beginResize: () -> Void
+    /// 拖哪幾個邊、相對於開始時的螢幕位移。
+    var resize: (ResizeEdges, CGSize) -> Void
+    var endResize: () -> Void
+}
+
+/// 一句字幕：上面原文、下面譯文。兩者都要能自由換行。
+///
+/// 複製有三條路：滑鼠移上去時右上角的複製鈕、右鍵選單、以及控制列的按鈕。
+/// ⌘C 行不通：nonactivatingPanel 不能成為 key window，所以收不到選單的複製指令——
+/// 而讓它能成為 key window 就會把正在看的影片焦點搶走，那正是這個 panel 要避免的事。
+private struct CaptionRow: View {
+    let original: String
+    let translated: String?
+    let dimmed: Bool
+    var overlay: OverlayState
+    let historyText: () -> String
+    let transcriptText: () -> String
+
+    @State private var hovered = false
+    @State private var copied = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(original)
-                .font(.system(size: 17, weight: .medium))
+                .font(.system(size: overlay.fontSize, weight: .medium))
                 // 暫定內容用灰字，讓人一眼看出「這句還會改」。
                 .foregroundStyle(dimmed ? .white.opacity(0.55) : .white)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let translated {
                 Text(translated)
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: overlay.fontSize + 3, weight: .semibold))
                     .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.42))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .opacity(overlay.displayedTextOpacity)
         .textSelection(.enabled)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        // 右側留位置給複製鈕，免得長句被它蓋住。
+        .padding(.trailing, 28)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.black.opacity(overlay.displayedBackgroundOpacity), in: .rect(cornerRadius: 11))
-        // ⌘C 在這裡行不通：nonactivatingPanel 不能成為 key window，
-        // 所以收不到選單的複製指令——而讓它能成為 key window 就會把
-        // 正在看的影片焦點搶走，那正是這個 panel 要避免的事。
-        // 改用右鍵選單和控制列按鈕（滑鼠穿透開著時只剩控制列）。
+        .overlay(alignment: .topTrailing) {
+            if hovered && !dimmed {
+                copyButton
+            }
+        }
+        .onHover { hovered = $0 }
         .contextMenu {
-            Button("複製原文") { copyToPasteboard(original) }
+            Button("複製這句") { copy(combined) }
+            Button("複製原文") { copy(original) }
             if let translated {
-                Button("複製譯文") { copyToPasteboard(translated) }
-                Button("複製原文與譯文") { copyToPasteboard("\(original)\n\(translated)") }
+                Button("複製譯文") { copy(translated) }
             }
             Divider()
-            Button("複製畫面上的字幕") { copyToPasteboard(controller.visibleTranscriptText()) }
-            Button("複製這一輪的全部字幕") { copyToPasteboard(controller.fullTranscriptText()) }
+            Button("複製全部字幕紀錄") { copy(historyText()) }
+            Button("複製這一輪的逐字稿") { copy(transcriptText()) }
         }
     }
 
-    private func copyToPasteboard(_ text: String) {
+    private var combined: String {
+        translated.map { "\(original)\n\($0)" } ?? original
+    }
+
+    private var copyButton: some View {
+        Button {
+            copy(combined)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(.white.opacity(0.18), in: .rect(cornerRadius: 5))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help("複製這句")
+    }
+
+    private func copy(_ text: String) {
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// 右上角的斜線握把圖樣。
+private struct ResizeGrip: View {
+    var body: some View {
+        Canvas { context, size in
+            for inset in [3.0, 7.0] {
+                var path = Path()
+                path.move(to: CGPoint(x: inset, y: 2))
+                path.addLine(to: CGPoint(x: size.width - 2, y: size.height - inset))
+                context.stroke(path, with: .color(.white), lineWidth: 1.2)
+            }
+        }
+    }
+}
+
+/// 要拖哪幾個邊。
+struct ResizeEdges: OptionSet, Sendable {
+    let rawValue: Int
+    static let left = ResizeEdges(rawValue: 1 << 0)
+    static let right = ResizeEdges(rawValue: 1 << 1)
+    static let top = ResizeEdges(rawValue: 1 << 2)
+}
+
+/// 邊框拖曳區。面板是無邊框的，系統不會幫忙做調整大小，只好自己追蹤滑鼠。
+/// 跟 WindowDragArea 一樣用螢幕座標算位移，視窗邊拖邊變也不會讓座標跳動。
+struct ResizeHandle: NSViewRepresentable {
+    var edges: ResizeEdges
+    var onBegin: () -> Void
+    var onResize: (CGSize) -> Void
+    var onEnd: () -> Void
+
+    func makeNSView(context: Context) -> HandleView {
+        let view = HandleView()
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ nsView: HandleView, context: Context) {
+        nsView.edges = edges
+        nsView.onBegin = onBegin
+        nsView.onResize = onResize
+        nsView.onEnd = onEnd
+    }
+
+    final class HandleView: NSView {
+        var edges: ResizeEdges = []
+        var onBegin: (() -> Void)?
+        var onResize: ((CGSize) -> Void)?
+        var onEnd: (() -> Void)?
+        private var start: NSPoint?
+
+        /// App 永遠不會是作用中的，沒有這個的話第一下點擊會被吃掉。
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        private var cursor: NSCursor {
+            let position: NSCursor.FrameResizePosition = switch edges {
+            case [.top, .left]: .topLeft
+            case [.top, .right]: .topRight
+            case [.left]: .left
+            case [.right]: .right
+            default: .top
+            }
+            return .frameResize(position: position, directions: .all)
+        }
+
+        /// 非作用中 App 的 cursor rect 不一定生效，改用 activeAlways 的追蹤區自己換游標。
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: bounds,
+                                           options: [.mouseEnteredAndExited, .activeAlways],
+                                           owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { cursor.set() }
+        override func mouseExited(with event: NSEvent) {
+            if start == nil { NSCursor.arrow.set() }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            start = NSEvent.mouseLocation
+            onBegin?()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start else { return }
+            let now = NSEvent.mouseLocation
+            cursor.set()
+            onResize?(CGSize(width: now.x - start.x, height: now.y - start.y))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            start = nil
+            onEnd?()
+        }
     }
 }

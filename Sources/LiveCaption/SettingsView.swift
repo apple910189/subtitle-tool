@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// 設定面板，住在 AppDelegate 的獨立 HUD 視窗裡。
+///
+/// 原本是控制列上方展開的一列，選項一多就擠不下，而且會把字幕往上推。
+/// 獨立成視窗後要加新設定只要在這裡多一個區塊。
+///
+/// 視窗是 nonactivatingPanel，系統 tooltip 不會出現，所以說明文字直接寫在畫面上。
+struct SettingsView: View {
+
+    @Bindable var overlay: OverlayState
+    /// 開關登入時自動啟動，回傳實際結果（可能因為 app 不在 /Applications 而失敗）。
+    var setLoginItem: (Bool) -> Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            section("字幕面板") {
+                slider("背景", value: $overlay.backgroundOpacity, range: 0...1)
+                // 下限 0.2，避免調到看不見又以為字幕壞了。
+                slider("文字", value: $overlay.textOpacity, range: 0.2...1)
+                slider("字級", value: $overlay.fontSize, range: 12...36, step: 1) {
+                    "\(Int($0)) pt"
+                }
+            }
+
+            section("控制列") {
+                // 下限 0.3：再低就找不到按鈕在哪了。
+                slider("不透明度", value: $overlay.controlOpacity, range: 0.3...1)
+            }
+
+            section("游標離開時") {
+                Toggle("游標離開時變淡", isOn: $overlay.fadeWhenPointerAway)
+                    .toggleStyle(.checkbox)
+                Group {
+                    slider("背景", value: $overlay.fadedBackgroundOpacity, range: 0...1)
+                    slider("文字", value: $overlay.fadedTextOpacity, range: 0.05...1)
+                }
+                .disabled(!overlay.fadeWhenPointerAway)
+                .opacity(overlay.fadeWhenPointerAway ? 1 : 0.4)
+                note("看影片時游標不在字幕上，就換成這組比較淡的設定；不會比上面的一般設定更深。")
+            }
+
+            section("一般") {
+                Toggle("登入時自動啟動", isOn: Binding(
+                    get: { overlay.loginItemEnabled },
+                    set: { overlay.loginItemEnabled = setLoginItem($0) }
+                ))
+                .toggleStyle(.checkbox)
+                note("需要把 app 裝在「應用程式」資料夾（tools/install.sh）。")
+            }
+
+            HStack {
+                Button("重設外觀") { overlay.resetAppearance() }
+                Spacer()
+                Text("即時字幕 \(AppVersion.display)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(16)
+        .frame(width: 360)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func section(_ title: String,
+                         @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>,
+                        step: Double? = nil,
+                        format: @escaping (Double) -> String = { "\(Int(($0 * 100).rounded()))%" })
+        -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .frame(width: 60, alignment: .leading)
+            if let step {
+                Slider(value: value, in: range, step: step).controlSize(.small)
+            } else {
+                Slider(value: value, in: range).controlSize(.small)
+            }
+            Text(format(value.wrappedValue))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+        }
+    }
+}

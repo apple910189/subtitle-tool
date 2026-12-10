@@ -34,16 +34,18 @@
 
 ## 設計上的地雷（改 UI 前先讀）
 
-- **三個視窗：** 字幕（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。控制列右側的隱藏按鈕（👁，取代了原本的 ✕ 關閉）觸發，圖標出現在這顆按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。
+- **四個視窗：** 字幕面板（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。控制列右側的隱藏按鈕（👁，取代了原本的 ✕ 關閉）觸發，圖標出現在這顆按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。第四個是設定視窗（`SettingsView`，HUD 樣式的 nonactivatingPanel，`becomesKeyOnlyIfNeeded` 不搶鍵盤），控制列齒輪按鈕開關；新設定加在這裡，不要再塞回控制列。
 - **`nonactivatingPanel`：** 點字幕不能搶走影片的焦點，所以 app 永遠不會變成作用中。後果：
   - 系統 tooltip（`.help`）不會出現，提示要自己畫：`TooltipView` 放在 AppDelegate 的獨立提示浮窗（`ignoresMouseEvents`），由 `showTooltip` 擺在游標上方、用計時器跟著滑鼠走。提示浮窗的 sizingOptions 必須留 `.intrinsicContentSize`，否則 fittingSize 是 0x0、提示看不見；hover 只能用 `onHover`，`onContinuousHover` 靠 mouseMoved，非作用中 App 收不到。
   - ⌘C 收不到，複製靠右鍵選單和按鈕。
   - 自訂 NSView 要 `acceptsFirstMouse` 回傳 `true`，否則第一下點擊會被吃掉。
-- **拖曳：** `isMovableByWindowBackground` 對 `NSHostingView` 無效。拖曳靠 `WindowDragArea` 自己追蹤螢幕座標；給了 `onClick` 時，沒拖動就放開算點擊（小圖標靠這個同時支援拖與點）。
-- **視窗大小：** `NSHostingView.sizingOptions = []`，不要讓 SwiftUI 驅動視窗大小。曾經把視窗撐到 2712 點高、跑出螢幕。字幕視窗固定高度，控制面板的高度由內容回報後再由 AppDelegate 設定（底邊不動、往上長）。
+- **拖曳：** `isMovableByWindowBackground` 對 `NSHostingView` 無效。拖曳靠 `WindowDragArea` 自己追蹤螢幕座標；給了 `onClick` 時，沒拖動就放開算點擊（小圖標靠這個同時支援拖與點）。字幕面板的拖曳區要放在捲動內容裡（放在 ScrollView 後面會被 NSScrollView 先接走點擊）；拖在字上是選字。
+- **調整大小：** 字幕面板無邊框，上／左／右邊與上角用 `ResizeHandle` 自己追蹤；寬高存在 `captionPanelWidth` / `captionPanelHeight`，控制列寬度跟著字幕面板。
+- **視窗大小：** `NSHostingView.sizingOptions = []`，不要讓 SwiftUI 驅動視窗大小。曾經把視窗撐到 2712 點高、跑出螢幕。字幕面板大小只由使用者拖邊框決定，控制面板的高度由內容回報後再由 AppDelegate 設定（底邊不動、往上長）。
+- **字幕歷史：** `CaptionController.lines` 是整個 app 開著期間的歷史（上限 `historyLimit`），停止、切換語言／翻譯都不清空；逐字稿檔案仍是每輪一份（`records`）。面板自動跟著最新一句，使用者往上捲就停止跟隨，捲回底部恢復。
 - **翻譯：** `.translationTask` 必須掛在一直存在的 view 上（目前在 `CaptionOverlayView`）。翻譯迴圈就住在那個 closure 裡。
-- **共用狀態：** 穿透、透明度（字幕背景、字幕文字、控制面板）都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
-- **游標退淡：** 設定列的「游標離開時變淡」打開時（`fadeWhenPointerAway`，預設開、存 `UserDefaults`），游標不在字幕內容或控制面板上時，字幕背景變全透明、文字退到 20%（`displayed*Opacity`）。偵測靠 `AppDelegate` 每 0.1 秒輪詢 `NSEvent.mouseLocation`，不能用 `onHover`——字幕開了穿透就收不到滑鼠事件。字幕視窗上半部的透明空白不算，只算 `captionContentHeight` 那一段。
+- **共用狀態：** 穿透、透明度（字幕背景、字幕文字、控制面板）、字級、退淡設定都放在 `OverlayState`（AppDelegate 擁有），選單列和控制面板改的是同一份。透明度存在 `UserDefaults`。
+- **游標退淡：** 設定列的「游標離開時變淡」打開時（`fadeWhenPointerAway`，預設開、存 `UserDefaults`），游標不在字幕面板、控制面板或設定視窗上時，改用設定裡的退淡背景／文字不透明度（預設 0% / 20%，取與一般設定的較小值，`displayed*Opacity`）。偵測靠 `AppDelegate` 每 0.1 秒輪詢 `NSEvent.mouseLocation`，不能用 `onHover`——字幕開了穿透就收不到滑鼠事件。
 
 ## 溝通
 
