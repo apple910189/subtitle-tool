@@ -41,28 +41,7 @@ struct SettingsView: View {
             }
 
             section("快捷鍵") {
-                HStack(spacing: 8) {
-                    Text("隱藏／顯示")
-                    Text(overlay.isRecordingShortcut ? "請按下快捷鍵…" : overlay.toggleShortcut.label)
-                        .foregroundStyle(overlay.isRecordingShortcut ? .secondary : .primary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .frame(minWidth: 120, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 5)
-                            .strokeBorder(overlay.isRecordingShortcut ? Color.accentColor : .secondary.opacity(0.5)))
-                    Spacer()
-                    Button(overlay.isRecordingShortcut ? "取消" : "錄製") {
-                        overlay.isRecordingShortcut.toggle()
-                    }
-                    .controlSize(.small)
-                    Button("清除") { overlay.toggleShortcut = .off }
-                        .controlSize(.small)
-                        .disabled(overlay.toggleShortcut.kind == .off || overlay.isRecordingShortcut)
-                }
-                if overlay.shortcutRegistrationFailed && !overlay.isRecordingShortcut {
-                    note("這組快捷鍵已被其他 app 或系統佔用，請換一組。")
-                        .foregroundStyle(.red)
-                }
+                ForEach(ShortcutAction.allCases, id: \.self) { shortcutRow($0) }
                 if overlay.toggleShortcut.kind == .doubleTap
                     && overlay.toggleShortcut.flags == .maskAlternate {
                     // 使用者實測：Claude 桌面 app 預設也用連按兩下 ⌥，兩邊會一起觸發。
@@ -93,6 +72,36 @@ struct SettingsView: View {
         .padding(16)
         .frame(width: 360)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 一個動作的快捷鍵：目前的組合、錄製、清除。
+    @ViewBuilder
+    private func shortcutRow(_ action: ShortcutAction) -> some View {
+        let recording = overlay.recordingShortcut == action
+        let shortcut = overlay.shortcut(for: action)
+        HStack(spacing: 8) {
+            Text(action.title)
+                .frame(width: 70, alignment: .leading)
+            Text(recording ? "請按下快捷鍵…" : shortcut.label)
+                .foregroundStyle(recording ? .secondary : .primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .frame(minWidth: 120, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(recording ? Color.accentColor : .secondary.opacity(0.5)))
+            Spacer()
+            Button(recording ? "取消" : "錄製") {
+                overlay.recordingShortcut = recording ? nil : action
+            }
+            .controlSize(.small)
+            Button("清除") { overlay.setShortcut(.off, for: action) }
+                .controlSize(.small)
+                .disabled(shortcut.kind == .off || recording)
+        }
+        if overlay.failedShortcuts.contains(action) && overlay.recordingShortcut == nil {
+            note("「\(action.title)」這組快捷鍵已被其他 app 或系統佔用，請換一組。")
+                .foregroundStyle(.red)
+        }
     }
 
     private func section(_ title: String,

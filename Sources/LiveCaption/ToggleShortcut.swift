@@ -18,10 +18,19 @@ struct ToggleShortcut: Codable, Equatable {
     var keyName: String = ""
 
     static let off = ToggleShortcut(kind: .off, modifiers: 0)
-    /// 預設：連按兩下 ⌘。
+    /// 隱藏／顯示的預設：連按兩下 ⌘。
     static let standard = ToggleShortcut(kind: .doubleTap, modifiers: CGEventFlags.maskCommand.rawValue)
+    /// 開關設定的預設：⌥/。
+    static let settingsDefault = ToggleShortcut(kind: .key, modifiers: CGEventFlags.maskAlternate.rawValue,
+                                                keyCode: UInt16(kVK_ANSI_Slash), keyName: "/")
 
     var flags: CGEventFlags { CGEventFlags(rawValue: modifiers) }
+
+    /// 是不是同一組按鍵（不看顯示名稱）。錄製時用來擋掉跟另一個動作重複的組合。
+    func sameKeys(as other: ToggleShortcut) -> Bool {
+        kind != .off && kind == other.kind && modifiers == other.modifiers
+            && (kind != .key || keyCode == other.keyCode)
+    }
 
     var label: String {
         switch kind {
@@ -201,14 +210,37 @@ final class ModifierGestureDetector {
     }
 }
 
+/// 有快捷鍵的動作。每個動作各自一組快捷鍵，設定視窗各一列。
+enum ShortcutAction: String, CaseIterable {
+    case toggleOverlay, toggleSettings
+
+    var title: String {
+        switch self {
+        case .toggleOverlay: "隱藏／顯示"
+        case .toggleSettings: "開關設定"
+        }
+    }
+
+    /// Carbon 快捷鍵的編號，回呼時靠它分辨是哪個動作。
+    var hotKeyID: UInt32 {
+        switch self {
+        case .toggleOverlay: 1
+        case .toggleSettings: 2
+        }
+    }
+}
+
 /// 「修飾鍵＋一般鍵」的系統快捷鍵（Carbon `RegisterEventHotKey`）。
 /// 不需要任何權限，前景是哪個 app、是不是全螢幕都收得到。
 @MainActor
 final class GlobalHotKey {
-    /// Carbon 的回呼是 C 函式指標，帶不了 closure，只好放在靜態變數。全 app 只有一組快捷鍵。
-    static var onPress: (() -> Void)?
+    /// Carbon 的回呼是 C 函式指標，帶不了 closure，只好放在靜態變數；參數是快捷鍵編號。
+    static var onPress: ((UInt32) -> Void)?
     private static var handlerInstalled = false
+    private let id: UInt32
     private var ref: EventHotKeyRef?
+
+    init(id: UInt32) { self.id = id }
 
     /// 回傳是否註冊成功；組合已被其他 app 或系統佔用時會失敗。
     func register(keyCode: UInt16, modifiers: CGEventFlags) -> Bool {
@@ -220,8 +252,8 @@ final class GlobalHotKey {
         if modifiers.contains(.maskControl) { carbon |= UInt32(controlKey) }
         if modifiers.contains(.maskShift) { carbon |= UInt32(shiftKey) }
         // 簽名 'LCap'，只是讓事件可辨識。
-        let id = EventHotKeyID(signature: 0x4C43_6170, id: 1)
-        let status = RegisterEventHotKey(UInt32(keyCode), carbon, id,
+        let hotKeyID = EventHotKeyID(signature: 0x4C43_6170, id: id)
+        let status = RegisterEventHotKey(UInt32(keyCode), carbon, hotKeyID,
                                          GetApplicationEventTarget(), 0, &ref)
         if status != noErr { ref = nil }
         return status == noErr
@@ -237,69 +269,79 @@ final class GlobalHotKey {
         handlerInstalled = true
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                  eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var hotKeyID = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID), nil,
+                                           MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
+            guard status == noErr else { return status }
+            let id = hotKeyID.id
             // Carbon 事件在主執行緒派送。
-            MainActor.assumeIsolated { GlobalHotKey.onPress?() }
+            MainActor.assumeIsolated { GlobalHotKey.onPress?(id) }
             return noErr
         }, 1, &spec, nil, nil)
     }
 }
 
-/// 把三種快捷鍵與「錄製」串起來。AppDelegate 擁有一份。
+/// 把各動作的快捷鍵與「錄製」串起來。AppDelegate 擁有一份。
 @MainActor
 final class ShortcutManager {
     private let detector = ModifierGestureDetector()
-    private let hotKey = GlobalHotKey()
-    private let onTrigger: () -> Void
+    private var hotKeys: [ShortcutAction: GlobalHotKey] = [:]
+    private var shortcuts: [ShortcutAction: ToggleShortcut] = [:]
+    private let onTrigger: (ShortcutAction) -> Void
 
-    /// 目前的快捷鍵。改了就重新註冊；回傳值看 `lastRegistrationFailed`。
-    var shortcut: ToggleShortcut = .off {
-        didSet { apply() }
-    }
-    /// `.key` 形式註冊失敗（組合被佔用）。設定視窗據此顯示提示。
-    private(set) var lastRegistrationFailed = false
-    /// 錄製中：快捷鍵暫停（不然按下要錄的組合時字幕會被藏起來），修飾鍵手勢改交給 onRecorded。
+    /// 註冊失敗（組合被佔用）的動作。設定視窗據此顯示提示。
+    private(set) var failed: Set<ShortcutAction> = []
+    /// 錄製中：所有快捷鍵暫停（不然按下要錄的組合就觸發了），修飾鍵手勢改交給 onRecorded。
     var onRecorded: ((ToggleShortcut) -> Void)?
     var isRecording = false {
         didSet { apply() }
     }
 
-    init(onTrigger: @escaping () -> Void) {
+    init(onTrigger: @escaping (ShortcutAction) -> Void) {
         self.onTrigger = onTrigger
+        for action in ShortcutAction.allCases { hotKeys[action] = GlobalHotKey(id: action.hotKeyID) }
         detector.onGesture = { [weak self] gesture in self?.handle(gesture) }
-        GlobalHotKey.onPress = { [weak self] in
-            guard let self, !self.isRecording else { return }
-            self.onTrigger()
+        GlobalHotKey.onPress = { [weak self] id in
+            guard let self, !self.isRecording,
+                  let action = ShortcutAction.allCases.first(where: { $0.hotKeyID == id }) else { return }
+            self.onTrigger(action)
         }
+    }
+
+    func set(_ shortcut: ToggleShortcut, for action: ShortcutAction) {
+        shortcuts[action] = shortcut
+        apply()
     }
 
     private func apply() {
-        hotKey.unregister()
-        lastRegistrationFailed = false
-        if !isRecording && shortcut.kind == .key {
-            lastRegistrationFailed = !hotKey.register(keyCode: shortcut.keyCode, modifiers: shortcut.flags)
+        failed = []
+        for action in ShortcutAction.allCases {
+            let hotKey = hotKeys[action]!
+            hotKey.unregister()
+            guard !isRecording, let shortcut = shortcuts[action], shortcut.kind == .key else { continue }
+            if !hotKey.register(keyCode: shortcut.keyCode, modifiers: shortcut.flags) {
+                failed.insert(action)
+            }
         }
-        // 修飾鍵手勢與錄製才需要輪詢；.key 是系統事件驅動，停掉輪詢省電。
-        let needsPolling = isRecording || shortcut.kind == .chord || shortcut.kind == .doubleTap
-        if needsPolling { detector.start() } else { detector.stop() }
+        // 修飾鍵手勢與錄製才需要輪詢；.key 是系統事件驅動，沒用到手勢就停掉輪詢省電。
+        let usesGesture = shortcuts.values.contains { $0.kind == .chord || $0.kind == .doubleTap }
+        if isRecording || usesGesture { detector.start() } else { detector.stop() }
     }
 
     private func handle(_ gesture: ModifierGesture) {
+        let recorded: ToggleShortcut = switch gesture {
+        case .doubleTap(let keys): ToggleShortcut(kind: .doubleTap, modifiers: keys.rawValue)
+        case .chord(let keys): ToggleShortcut(kind: .chord, modifiers: keys.rawValue)
+        }
         if isRecording {
-            switch gesture {
-            case .doubleTap(let keys):
-                onRecorded?(ToggleShortcut(kind: .doubleTap, modifiers: keys.rawValue))
-            case .chord(let keys):
-                onRecorded?(ToggleShortcut(kind: .chord, modifiers: keys.rawValue))
-            }
+            onRecorded?(recorded)
             return
         }
-        switch (gesture, shortcut.kind) {
-        case (.doubleTap(let keys), .doubleTap) where keys == shortcut.flags,
-             (.chord(let keys), .chord) where keys == shortcut.flags:
-            onTrigger()
-        default:
-            break
+        for action in ShortcutAction.allCases where shortcuts[action] == recorded {
+            onTrigger(action)
+            return
         }
     }
 }
