@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showPanels()
         startPointerTracking()
         installCopyShortcut()
+        installSettingsDismiss()
         installActivateOnClick()
         installSpaceSync()
         setHomeToActiveSpace(userInitiated: false)
@@ -206,13 +207,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tooltipPanel.contentView = tooltipHost
     }
 
-    /// 設定視窗用系統的 HUD 樣式：有標題列可以拖、有關閉鈕，深色外觀跟字幕搭。
+    /// 設定視窗用系統的 HUD 樣式：有標題列可以拖，深色外觀跟字幕搭。
+    /// HUD 的關閉鈕太小不好點，拿掉了，改成點設定視窗以外的地方關閉（installSettingsDismiss）。
     /// 仍然是 nonactivatingPanel，調設定不會讓影片失焦；becomesKeyOnlyIfNeeded
     /// 讓它不會把鍵盤搶走（空白鍵還是給影片播放器）。
     private func makeSettingsPanel() {
         settingsPanel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 400),
-            styleMask: [.titled, .closable, .utilityWindow, .hudWindow, .nonactivatingPanel],
+            styleMask: [.titled, .utilityWindow, .hudWindow, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -589,6 +591,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.activate()
             }
             return event
+        }
+    }
+
+    /// 點設定視窗以外的地方就關掉設定視窗。
+    /// 要兩種監聽：local 收自己 app 視窗上的點擊（例如字幕面板），global 收別的 app 上的點擊
+    /// （字幕開穿透時點字幕其實是點到底下的 app，也走這條）。global 監聽滑鼠不需要輔助使用權限。
+    /// 控制列上的點擊不算：齒輪按鈕自己會切換開關，這裡先關掉的話齒輪又會把它打開；
+    /// 其他按鈕（透明度等）按了順便看設定效果，也不該把設定關掉。
+    private func installSettingsDismiss() {
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            let window = event.window
+            MainActor.assumeIsolated {
+                guard let self, self.settingsPanel.isVisible,
+                      window !== self.settingsPanel, window !== self.controlPanel else { return }
+                self.settingsPanel.close()
+            }
+            return event
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.settingsPanel.isVisible else { return }
+                // 全域事件的位置可能落在自己的視窗範圍裡（例如穿透中的字幕），一律用游標位置判斷。
+                let mouse = NSEvent.mouseLocation
+                guard !self.settingsPanel.frame.contains(mouse),
+                      !self.controlPanel.frame.contains(mouse) else { return }
+                self.settingsPanel.close()
+            }
         }
     }
 
@@ -988,7 +1018,7 @@ final class CaptionPanel: NSPanel {
 }
 
 extension AppDelegate: NSWindowDelegate {
-    /// 設定視窗按關閉鈕時，控制列的齒輪按鈕要跟著取消亮起。
+    /// 設定視窗關閉（點外面、齒輪、縮小）時，控制列的齒輪按鈕要跟著取消亮起。
     func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             if (notification.object as? NSPanel) === settingsPanel {

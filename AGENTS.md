@@ -34,7 +34,7 @@
 
 ## 設計上的地雷（改 UI 前先讀）
 
-- **四個視窗：** 字幕面板（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。控制列右側的隱藏按鈕（👁，取代了原本的 ✕ 關閉）觸發，圖標出現在這顆按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。第四個是設定視窗（`SettingsView`，HUD 樣式的 nonactivatingPanel，`becomesKeyOnlyIfNeeded` 不搶鍵盤），控制列齒輪按鈕開關；新設定加在這裡，不要再塞回控制列。
+- **四個視窗：** 字幕面板（`CaptionOverlayView`）和控制面板（`ControlPanelView`）各自是一個 `NSPanel`。`ignoresMouseEvents` 是整個視窗一起的，分開才能做到「字幕穿透、控制面板永遠可點」。這兩個視窗的位置只由 `AppDelegate.layout(at:)` 計算。第三個是縮小後的小圖標（`CollapsedIconView`），`collapse()` / `expand()` 切換。控制列右側的隱藏按鈕（👁，取代了原本的 ✕ 關閉）觸發，圖標出現在這顆按鈕的位置；圖標被拖走的話，恢復時讓隱藏按鈕對準圖標，字幕和控制列跟著搬過去。第四個是設定視窗（`SettingsView`，HUD 樣式的 nonactivatingPanel，`becomesKeyOnlyIfNeeded` 不搶鍵盤），控制列齒輪按鈕開關，沒有關閉鈕（HUD 的太小），點設定視窗與控制列以外的地方就關閉（`installSettingsDismiss`，local＋global 滑鼠監聽）；新設定加在這裡，不要再塞回控制列。
 - **兩種視窗模式（設定「釘選在最上層」，`pinnedOnTop`）：** 開著是懸浮字幕：`nonactivatingPanel`、`.statusBar` 層級。關掉是一般 app 視窗：沒有 `nonactivatingPanel`、`.normal` 層級，點了 app 就變成作用中，前後順序、切換桌面都交給系統。切換時 `applyPinned` → `replace(_:)` 建新視窗、把內容 view 搬過去（建立後改 styleMask 不可靠）；所以任何 `object: panel` 的通知都要改用 `object: nil` 再比對。**不要再自己模擬系統的視窗堆疊**（曾經用 CGWindowList 取樣、暫時升 floating 等，切桌面會閃、被蓋住的字幕會跳上來，最後改成一般視窗才解決）。
 - **`nonactivatingPanel`（懸浮字幕模式）：** 點字幕不能搶走影片的焦點，所以 app 不會變成作用中。後果：
   - 系統 tooltip（`.help`）不會出現，提示要自己畫：`TooltipView` 放在 AppDelegate 的獨立提示浮窗（`ignoresMouseEvents`），由 `showTooltip` 擺在游標上方、用計時器跟著滑鼠走。提示浮窗的 sizingOptions 必須留 `.intrinsicContentSize`，否則 fittingSize 是 0x0、提示看不見；hover 只能用 `onHover`，`onContinuousHover` 靠 mouseMoved，非作用中 App 收不到。
