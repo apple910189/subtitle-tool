@@ -36,7 +36,10 @@ struct ControlPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(.easeOut(duration: 0.1), value: hoveredHelp)
         .onHover { inside in
-            if !inside { hoveredHelp = nil }
+            if !inside {
+                hoveredHelp = nil
+                actions.tooltip(nil)
+            }
         }
     }
 
@@ -97,13 +100,10 @@ struct ControlPanelView: View {
             button("doc.text.magnifyingglass", help: "打開記錄檔") { actions.revealLog() }
 
             Spacer(minLength: 8)
-            // 提示文字顯示在控制列裡，而不是浮在按鈕上方：
-            // 控制面板視窗只有控制列這麼高，浮出去的部分會被裁掉。
-            Text(hoveredHelp ?? "\(AppVersion.display) · 按住空白處拖曳可移動")
-                .font(.system(size: 11, weight: hoveredHelp == nil ? .regular : .medium))
-                .foregroundStyle(.white.opacity(hoveredHelp == nil ? 0.45 : 0.95))
+            Text("\(AppVersion.display) · 按住空白處拖曳可移動")
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.45))
                 .lineLimit(1)
-                .truncationMode(.head)
                 .allowsHitTesting(false)
             // 隱藏（取代原本的關閉）：縮成小圖標，圖標留在這顆按鈕的位置，原地點一下就恢復。
             button("eye.slash", help: "隱藏字幕和控制列，縮成小圖標（點圖標恢復）") {
@@ -197,7 +197,7 @@ struct ControlPanelView: View {
 
     /// 控制列按鈕。
     ///
-    /// 提示是自己畫的，不靠 `.help`：系統 tooltip 只在 App 是作用中時才會出現，
+    /// 提示是自己畫的（TooltipView），不靠 `.help`：系統 tooltip 只在 App 是作用中時才會出現，
     /// 而 nonactivatingPanel 正是讓 LiveCaption 永遠不會變成作用中 App 的設計，
     /// 所以 `.help` 在這裡等於沒有。保留它只是給 VoiceOver 用。
     private func button(_ systemImage: String, help: String,
@@ -232,11 +232,18 @@ struct ControlPanelView: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .help(help)
-        .onHover { inside in
-            if inside {
+        // 提示交給 AppDelegate 的提示浮窗，跟著滑鼠移動。
+        // 不畫在控制面板裡：控制面板視窗只有控制列這麼高，浮出去的部分會被裁掉。
+        .onContinuousHover { phase in
+            switch phase {
+            case .active:
                 hoveredHelp = help
-            } else if hoveredHelp == help {
-                hoveredHelp = nil
+                actions.tooltip(help)
+            case .ended:
+                if hoveredHelp == help {
+                    hoveredHelp = nil
+                    actions.tooltip(nil)
+                }
             }
         }
     }
@@ -335,5 +342,21 @@ struct CollapsedIconView: View {
             .onHover { hovered = $0 }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityLabel("即時字幕（已縮小，點一下恢復）")
+    }
+}
+
+/// 跟著滑鼠的提示框，住在 AppDelegate 的提示浮窗裡。
+struct TooltipView: View {
+    var text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.9), in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.2)))
     }
 }

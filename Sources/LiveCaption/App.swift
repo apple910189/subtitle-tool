@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 縮小後的小圖標視窗。字幕和控制面板都收起來時，只剩它在畫面上。
     private var iconPanel: NSPanel!
     private var isCollapsed = false
+    /// 按鈕提示浮窗：獨立視窗才能浮出控制列範圍、跟著滑鼠走。
+    private var tooltipPanel: NSPanel!
+    private var tooltipHost: NSHostingView<TooltipView>!
     /// 隱藏按鈕在控制面板內容裡的位置（SwiftUI 座標，左上為原點）。
     private var hideButtonRect: CGRect?
     private let iconSize: CGFloat = 44
@@ -95,7 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             contentHeightChanged: { [weak self] height in self?.setControlHeight(height) },
             collapse: { [weak self] in self?.collapse() },
-            hideButtonFrameChanged: { [weak self] rect in self?.hideButtonRect = rect }
+            hideButtonFrameChanged: { [weak self] rect in self?.hideButtonRect = rect },
+            tooltip: { [weak self] text in self?.showTooltip(text) }
         )
 
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
@@ -132,6 +136,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ))
         iconHost.sizingOptions = []
         iconPanel.contentView = iconHost
+
+        tooltipPanel = makeOverlayPanel(height: 24)
+        // 提示框自己不能接滑鼠，否則它蓋到按鈕時會搶走 hover、開始閃爍。
+        tooltipPanel.ignoresMouseEvents = true
+        tooltipHost = NSHostingView(rootView: TooltipView(text: ""))
+        tooltipHost.sizingOptions = []
+        tooltipPanel.contentView = tooltipHost
     }
 
     /// 按鈕中心點相對於控制面板左下角的位移（AppKit 座標，y 往上）。
@@ -212,8 +223,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func hidePanels() {
+        showTooltip(nil)
         panel.orderOut(nil)
         controlPanel.orderOut(nil)
+    }
+
+    /// 在滑鼠游標上方顯示提示；nil 收起。滑鼠在按鈕上移動時會一直被呼叫，
+    /// 所以提示會跟著游標走。
+    private func showTooltip(_ text: String?) {
+        guard let text else {
+            tooltipPanel.orderOut(nil)
+            return
+        }
+        if tooltipHost.rootView.text != text {
+            tooltipHost.rootView = TooltipView(text: text)
+        }
+        let size = tooltipHost.fittingSize
+        let mouse = NSEvent.mouseLocation
+        var origin = NSPoint(x: mouse.x - size.width / 2, y: mouse.y + 16)
+        // 別讓提示跑出螢幕：左右夾住，上面放不下就改放游標下方。
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
+            let visible = screen.visibleFrame
+            origin.x = min(max(origin.x, visible.minX + 4), visible.maxX - size.width - 4)
+            if origin.y + size.height > visible.maxY {
+                origin.y = mouse.y - 24 - size.height
+            }
+        }
+        tooltipPanel.setFrame(NSRect(origin: origin, size: size), display: true)
+        tooltipPanel.orderFrontRegardless()
     }
 
     /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
@@ -415,6 +452,8 @@ struct PanelActions {
     var collapse: () -> Void
     /// 隱藏按鈕在控制面板內容裡的位置。
     var hideButtonFrameChanged: (CGRect) -> Void
+    /// 在滑鼠旁顯示按鈕提示；nil 收起。
+    var tooltip: (String?) -> Void
 }
 
 /// 包一層是為了把 overlay 的穿透狀態同步到字幕的 NSPanel。
