@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 字幕視窗
 
-    private func makeOverlayPanel(height: CGFloat, keyable: Bool = false) -> NSPanel {
+    private func makeOverlayPanel(height: CGFloat, keyable: Bool = false, allSpaces: Bool = false) -> NSPanel {
         let panel = (keyable ? CaptionPanel.self : NSPanel.self).init(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: height),
             // nonactivatingPanel：點字幕不會讓你正在看的影片失焦。
@@ -97,7 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        // 不加 .canJoinAllSpaces：字幕留在原本的桌面，切換桌面時不會跟過去
+        // （使用者要的是字幕固定在看影片的那個桌面）。只有提示浮窗要跟著游標所在的桌面。
+        panel.collectionBehavior = allSpaces
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            : [.fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         return panel
     }
@@ -165,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         makeSettingsPanel()
 
-        tooltipPanel = makeOverlayPanel(height: 24)
+        tooltipPanel = makeOverlayPanel(height: 24, allSpaces: true)
         // 提示框自己不能接滑鼠，否則它蓋到按鈕時會搶走 hover、開始閃爍。
         tooltipPanel.ignoresMouseEvents = true
         tooltipHost = NSHostingView(rootView: TooltipView(text: ""))
@@ -189,7 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsPanel.title = "即時字幕設定"
         // 要蓋在字幕面板（.statusBar）之上，否則兩者重疊時設定會被擋住。
         settingsPanel.level = .statusBar
-        settingsPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // 跟字幕面板一樣留在原本的桌面，不隨桌面切換移動。
+        settingsPanel.collectionBehavior = [.fullScreenAuxiliary]
         settingsPanel.hidesOnDeactivate = false
         settingsPanel.isReleasedWhenClosed = false
         settingsPanel.becomesKeyOnlyIfNeeded = true
