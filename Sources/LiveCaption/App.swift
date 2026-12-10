@@ -63,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var knownSpaces: Set<UInt64> = []
     /// 釘選模式下，目前在主桌面以外（又不是全螢幕）的桌面，字幕暫時收起來。
     private var hiddenOffHome = false
+    /// 使用者用快捷鍵把字幕整個藏起來（連小圖標都不留）。這段期間任何自動顯示
+    /// （切回主桌面、切換釘選）都不能把它叫出來，只有快捷鍵或使用者從選單／Dock 叫才會恢復。
+    private var hiddenByShortcut = false
+    private var shortcutDetector: DoubleTapDetector!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let defaults = UserDefaults.standard
@@ -80,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setHomeToActiveSpace(userInitiated: false)
         makeMainMenu()
         overlay.onPinnedChange = { [weak self] pinned in self?.applyPinned(pinned) }
+        installToggleShortcut()
         log.info("啟動完成 \(AppVersion.display)，記錄檔：\(LogFile.shared.path)")
         describePanel("啟動後")
     }
@@ -538,6 +543,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 這樣回到影片上按空白鍵還是給播放器，不必先點一下影片。
     /// 沒有「交出 key」的公開 API（resignKey 文件明說不要直接呼叫），
     /// 收起再放回視窗就會失去 key 狀態，鍵盤自然回到作用中的 App（影片播放器）。
+    // MARK: - 快捷鍵隱藏／顯示
+
+    private func installToggleShortcut() {
+        shortcutDetector = DoubleTapDetector { [weak self] in self?.toggleByShortcut() }
+        shortcutDetector.shortcut = overlay.toggleShortcut
+        overlay.onToggleShortcutChange = { [weak self] shortcut in
+            self?.shortcutDetector.shortcut = shortcut
+            self?.log.info("隱藏／顯示快捷鍵 = \(shortcut.label)")
+        }
+        shortcutDetector.start()
+    }
+
+    /// 快捷鍵：眼前看得到字幕（或小圖標）就整個藏起來，看不到就叫到目前的桌面。
+    /// 「看不到」包括字幕在別的桌面、釘選時在別的全螢幕被收起來——使用者按快捷鍵就是想看到字幕，
+    /// 所以顯示一律走「搬到目前的桌面」：在全螢幕影片上按，字幕就跟進這個全螢幕。
+    private func toggleByShortcut() {
+        let shown = isCollapsed ? iconPanel! : panel!
+        if !hiddenByShortcut && shown.isVisible && shown.isOnActiveSpace {
+            hiddenByShortcut = true
+            showTooltip(nil)
+            settingsPanel.close()
+            detachControlPanel()
+            for window in [panel, controlPanel, iconPanel] as [NSWindow] {
+                window.orderOut(nil)
+            }
+            log.info("快捷鍵：隱藏字幕")
+        } else {
+            moveToCurrentSpace()
+            log.info("快捷鍵：顯示字幕")
+        }
+    }
+
     // MARK: - 釘選與桌面
 
     /// 「釘選在最上層」：開著時是不搶焦點、浮在所有 app 之上的懸浮字幕；
@@ -555,7 +592,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         iconPanel = replace(iconPanel)
         settingsPanel.level = pinned ? .statusBar : .normal
         settingsPanel.collectionBehavior = windowBehavior
-        if isCollapsed {
+        if hiddenByShortcut {
+            // 快捷鍵藏起來的狀態下切換模式（例如從選單）：新視窗也維持藏著。
+        } else if isCollapsed {
             iconPanel.orderFrontRegardless()
         } else {
             showPanels()
@@ -669,7 +708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             knownSpaces = ids
             if overlay.pinnedOnTop && !isFullScreen && active != homeSpace {
                 let shown = isCollapsed ? iconPanel! : panel!
-                if homeSpace == nil {
+                if homeSpace == nil && !hiddenByShortcut {
                     // 啟動時在全螢幕桌面上、還沒有主桌面：第一個到達的一般桌面就是主桌面。
                     // 視窗是在那個全螢幕上建立的，要搬過來。
                     lastActiveSpace = active
@@ -714,6 +753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func revealOverlay() {
         hiddenOffHome = false
+        guard !hiddenByShortcut else { return }
         if isCollapsed { iconPanel.orderFrontRegardless() } else { showPanels() }
         if overlay.settingsVisible {
             settingsPanel.orderFrontRegardless()
@@ -781,6 +821,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 把整組視窗搬到目前的桌面。指揮中心拖不方便、或忘了字幕在哪個桌面時用。
     @objc private func moveToCurrentSpace() {
+        hiddenByShortcut = false
         if overlay.pinnedOnTop {
             // 釘選：目前桌面變成主桌面（在全螢幕上則是讓字幕跟進這個全螢幕）。
             setHomeToActiveSpace()
@@ -910,6 +951,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showPanel() {
+        hiddenByShortcut = false
         describePanel("選單「顯示字幕視窗」之前")
         // 釘選而且在別的桌面被收起來時，使用者在這裡叫字幕，就把這裡當成新的主桌面。
         if overlay.pinnedOnTop && hiddenOffHome {
@@ -940,10 +982,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleCollapsed() {
+        hiddenByShortcut = false
         isCollapsed ? expand() : collapse()
     }
 
     private func recenter() {
+        hiddenByShortcut = false
         positionPanel()
         showPanels()
         describePanel("重新置中後")
@@ -1050,6 +1094,15 @@ final class OverlayState {
     /// 視窗層級是 AppKit 的事，由 AppDelegate 接手。
     @ObservationIgnored var onPinnedChange: ((Bool) -> Void)?
 
+    /// 隱藏／顯示字幕的快捷鍵（連按兩下哪個修飾鍵）。
+    var toggleShortcut: ToggleShortcut {
+        didSet {
+            UserDefaults.standard.set(toggleShortcut.rawValue, forKey: Keys.toggleShortcut)
+            onToggleShortcutChange?(toggleShortcut)
+        }
+    }
+    @ObservationIgnored var onToggleShortcutChange: ((ToggleShortcut) -> Void)?
+
     static let defaultBackgroundOpacity = 0.78
     static let defaultTextOpacity = 1.0
     static let defaultControlOpacity = 1.0
@@ -1092,6 +1145,7 @@ final class OverlayState {
         static let fontSize = "captionFontSize"
         static let fadedBackground = "fadedBackgroundOpacity"
         static let fadedText = "fadedTextOpacity"
+        static let toggleShortcut = "toggleShortcut"
     }
 
     init() {
@@ -1110,6 +1164,8 @@ final class OverlayState {
             ?? Self.defaultFadedBackgroundOpacity
         fadedTextOpacity = defaults.object(forKey: Keys.fadedText) as? Double
             ?? Self.defaultFadedTextOpacity
+        toggleShortcut = defaults.string(forKey: Keys.toggleShortcut)
+            .flatMap(ToggleShortcut.init(rawValue:)) ?? .command
     }
 
     /// 游標是否在字幕或控制面板上。由 AppDelegate 輪詢游標位置更新，不存檔。

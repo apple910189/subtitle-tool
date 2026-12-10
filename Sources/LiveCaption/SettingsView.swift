@@ -40,6 +40,19 @@ struct SettingsView: View {
                 note("看影片時游標不在字幕上，就換成這組比較淡的設定；不會比上面的一般設定更深。")
             }
 
+            section("快捷鍵") {
+                HStack(spacing: 8) {
+                    Text("隱藏／顯示")
+                    Picker("", selection: $overlay.toggleShortcut) {
+                        ForEach(ToggleShortcut.allCases) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                note("在任何 app（包括全螢幕影片）都有效。隱藏時連小圖標都不留，再按一次就叫到目前的桌面。")
+            }
+
             section("一般") {
                 // 「釘選在最上層」移到控制列的圖釘按鈕，常切換的開關不要藏在設定裡。
                 Toggle("登入時自動啟動", isOn: Binding(
