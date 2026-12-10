@@ -84,8 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 字幕視窗
 
-    private func makeOverlayPanel(height: CGFloat) -> NSPanel {
-        let panel = NSPanel(
+    private func makeOverlayPanel(height: CGFloat, keyable: Bool = false) -> NSPanel {
+        let panel = (keyable ? CaptionPanel.self : NSPanel.self).init(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: height),
             // nonactivatingPanel：點字幕不會讓你正在看的影片失焦。
             styleMask: [.borderless, .nonactivatingPanel],
@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makePanels() {
-        panel = makeOverlayPanel(height: captionHeight)
+        panel = makeOverlayPanel(height: captionHeight, keyable: true)
         controlPanel = makeOverlayPanel(height: controlHeight)
 
         let actions = PanelActions(
@@ -411,7 +411,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if inside != overlay.pointerInside {
             overlay.pointerInside = inside
+            if !inside { releaseKeyboard() }
         }
+    }
+
+    /// 字幕面板為了 ⌘C 會在被點時暫時拿走鍵盤；游標一離開 app 就還回去，
+    /// 這樣回到影片上按空白鍵還是給播放器，不必先點一下影片。
+    /// 沒有「交出 key」的公開 API（resignKey 文件明說不要直接呼叫），
+    /// 收起再放回視窗就會失去 key 狀態，鍵盤自然回到作用中的 App（影片播放器）。
+    private func releaseKeyboard() {
+        guard panel.isKeyWindow, !isCollapsed else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+        controlPanel.orderFrontRegardless()
+        log.info("字幕面板交還鍵盤")
     }
 
     /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
@@ -547,6 +560,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         MainActor.assumeIsolated { rebuildMenu() }
+    }
+}
+
+/// 字幕面板：可以成為 key window，反白後的 ⌘C、⌘A 才收得到。
+///
+/// 仍是 nonactivatingPanel：變成 key 不會讓 App 變成作用中、影片播放器也不會退到後面，
+/// 只是鍵盤暫時給這裡，游標離開後由 AppDelegate.releaseKeyboard 還回去。
+/// 無邊框視窗預設 canBecomeKey 是 false，所以要子類別。
+final class CaptionPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    /// 這是 .accessory App，沒有選單列的「編輯」選單，⌘C 不會自動對應到 copy:，
+    /// 只好在這裡自己轉。copy: 會送到第一回應者，也就是 SwiftUI 反白中的那段文字。
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, let key = event.charactersIgnoringModifiers {
+            switch key {
+            case "c": return NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
+            case "a": return NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: self)
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 

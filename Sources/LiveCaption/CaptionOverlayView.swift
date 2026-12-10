@@ -187,9 +187,8 @@ struct CaptionPanelActions {
 
 /// 一句字幕：上面原文、下面譯文。兩者都要能自由換行。
 ///
-/// 複製有三條路：滑鼠移上去時右上角的複製鈕、右鍵選單、以及控制列的按鈕。
-/// ⌘C 行不通：nonactivatingPanel 不能成為 key window，所以收不到選單的複製指令——
-/// 而讓它能成為 key window 就會把正在看的影片焦點搶走，那正是這個 panel 要避免的事。
+/// 複製的路：反白後 ⌘C 或右鍵「拷貝」、滑鼠移上去時右上角的複製鈕、右鍵選單、控制列的按鈕。
+/// ⌘C 靠 CaptionPanel 在被點時暫時成為 key window（不會讓 App 變成作用中）。
 private struct CaptionRow: View {
     let original: String
     let translated: String?
@@ -228,6 +227,10 @@ private struct CaptionRow: View {
         }
         .onHover { hovered = $0 }
         .contextMenu {
+            // 這個選單蓋掉了系統對反白文字的右鍵選單，所以把「拷貝」補回來。
+            // copy: 送到第一回應者，也就是正在反白的那段文字；沒反白時什麼都不會發生。
+            Button("拷貝") { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil) }
+            Divider()
             Button("複製這句") { copy(combined) }
             Button("複製原文") { copy(original) }
             if let translated {
