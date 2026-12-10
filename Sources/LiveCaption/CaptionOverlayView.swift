@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import Translation
 
@@ -11,14 +12,16 @@ import Translation
 /// 自己的 sizing 打架：高度一次算到 2712 點、視窗 y 變成負的跑出螢幕，
 /// hover 顯示控制列還會觸發「改高度 → 滑鼠脫離 → 收起控制列 → 再改回去」
 /// 的震盪。視窗維持固定高度就沒有這些問題。
+///
+/// 控制面板常駐在底部、不會自動隱藏，原本選單列上的功能也都搬到這裡。
 struct CaptionOverlayView: View {
 
     @Bindable var controller: CaptionController
     /// 由視窗層控制「滑鼠穿透」，這裡只負責顯示與切換。
     @Binding var clickThrough: Bool
-    var onClose: () -> Void
+    var actions: PanelActions
 
-    @State private var hovering = false
+    @State private var loginItemEnabled = SMAppService.mainApp.status == .enabled
     @State private var showClickThroughHint = false
     @State private var hintTask: Task<Void, Never>?
     /// 滑鼠正停在哪個控制列按鈕上（用 help 文字當識別）。
@@ -44,7 +47,8 @@ struct CaptionOverlayView: View {
                 clickThroughHint
             }
 
-            if hovering && !clickThrough {
+            // 穿透時面板收不到點擊，按鈕留著只會讓人以為壞了。
+            if !clickThrough {
                 controlBar
             }
         }
@@ -53,11 +57,10 @@ struct CaptionOverlayView: View {
         // 當初那個 Spacer 的擴展優先於 Text 換行，才害長句被截斷。
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(.easeOut(duration: 0.15), value: controller.lines.count)
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(.easeOut(duration: 0.15), value: clickThrough)
         .animation(.easeOut(duration: 0.1), value: hoveredHelp)
         .animation(.easeOut(duration: 0.2), value: showClickThroughHint)
         .onHover { inside in
-            hovering = inside
             if !inside { hoveredHelp = nil }
         }
         .onChange(of: clickThrough) { _, isOn in
@@ -84,11 +87,24 @@ struct CaptionOverlayView: View {
     // MARK: - 元件
 
     private var controlBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
+            // 字幕
             button(controller.isRunning ? "stop.fill" : "play.fill",
-                   help: controller.isRunning ? "停止" : "開始", tipAlignment: .topLeading) {
+                   help: controller.isRunning ? "停止字幕" : "開始字幕", tipAlignment: .topLeading) {
                 Task { await controller.toggle() }
             }
+            sourceButton
+            button("character.bubble",
+                   help: translationHelp,
+                   isOn: controller.translationActive,
+                   enabled: controller.source.needsTranslation) {
+                let next = !controller.translationEnabled
+                Task { await controller.setTranslationEnabled(next) }
+            }
+
+            divider
+
+            // 內容
             button("doc.on.doc", help: "複製畫面上的字幕") {
                 copyToPasteboard(controller.visibleTranscriptText())
             }
@@ -96,18 +112,62 @@ struct CaptionOverlayView: View {
                 copyToPasteboard(controller.fullTranscriptText())
             }
             button("eraser", help: "清除字幕") { controller.clear() }
+            button("folder", help: "打開逐字稿資料夾") { actions.revealTranscripts() }
+
+            divider
+
+            // 視窗
             button("hand.raised", help: "讓滑鼠穿透字幕（之後要從選單列關閉）") {
                 clickThrough = true
             }
-            Spacer()
+            button("arrow.down.to.line.compact", help: "移回螢幕底部置中") { actions.recenter() }
+
+            divider
+
+            // App
+            button("person.crop.circle.badge.clock",
+                   help: loginItemEnabled ? "登入時自動啟動：開" : "登入時自動啟動：關",
+                   isOn: loginItemEnabled) {
+                loginItemEnabled = actions.toggleLoginItem()
+            }
+            button("doc.text.magnifyingglass", help: "打開記錄檔") { actions.revealLog() }
+
+            Spacer(minLength: 8)
             Text("\(AppVersion.display) · 拖曳可移動")
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.45))
-            button("xmark", help: "關閉字幕視窗", tipAlignment: .topTrailing) { onClose() }
+                .lineLimit(1)
+            button("xmark", help: "關閉字幕視窗（從選單列可再打開）") { actions.close() }
+            button("power", help: "結束即時字幕", tipAlignment: .topTrailing) { actions.quit() }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background(.black.opacity(0.75), in: .rect(cornerRadius: 9))
+        // 可能在別處（例如系統設定）被改掉，每次出現都重讀一次。
+        .onAppear { loginItemEnabled = SMAppService.mainApp.status == .enabled }
+    }
+
+    private var translationHelp: String {
+        guard controller.source.needsTranslation else { return "中文語音不需翻譯" }
+        return controller.translationEnabled ? "翻譯成中文：開（切換會重啟字幕）" : "翻譯成中文：關（切換會重啟字幕）"
+    }
+
+    /// 只有兩種語言，直接做成切換鈕；顯示的是目前在聽的語言。
+    private var sourceButton: some View {
+        let all = CaptionController.SourceLanguage.allCases
+        let current = controller.source
+        let next = all[(all.firstIndex(of: current)! + 1) % all.count]
+        return button(text: current == .english ? "EN" : "中",
+                      help: "目前聽\(current.title)，按一下改聽\(next.title)（會重啟字幕）") {
+            Task { await controller.setSource(next) }
+        }
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(.white.opacity(0.2))
+            .frame(width: 1, height: 14)
+            .padding(.horizontal, 2)
     }
 
     private var clickThroughHint: some View {
@@ -130,7 +190,7 @@ struct CaptionOverlayView: View {
         case .failed(let message):
             label(message, systemImage: "exclamationmark.triangle.fill", tint: .orange)
         case .idle:
-            label("尚未開始 — 把滑鼠移到這裡按 ▶", systemImage: "waveform",
+            label("尚未開始 — 按下方的 ▶", systemImage: "waveform",
                   tint: .white.opacity(0.7))
         case .running:
             if controller.lines.isEmpty && controller.volatileText.isEmpty {
@@ -201,17 +261,37 @@ struct CaptionOverlayView: View {
     /// 所以 `.help` 在這裡等於沒有。保留它只是給 VoiceOver 用。
     private func button(_ systemImage: String, help: String,
                         tipAlignment: Alignment = .top,
+                        isOn: Bool = false, enabled: Bool = true,
+                        action: @escaping () -> Void) -> some View {
+        button(content: Image(systemName: systemImage)
+                   .font(.system(size: 12, weight: .semibold)),
+               help: help, tipAlignment: tipAlignment, isOn: isOn, enabled: enabled, action: action)
+    }
+
+    private func button(text: String, help: String,
+                        tipAlignment: Alignment = .top,
+                        action: @escaping () -> Void) -> some View {
+        button(content: Text(text).font(.system(size: 11, weight: .bold)),
+               help: help, tipAlignment: tipAlignment, isOn: false, enabled: true, action: action)
+    }
+
+    /// isOn：開關型按鈕開著時加底色。enabled 為 false 時反灰但仍顯示提示，
+    /// 讓人知道為什麼不能按。
+    private func button(content: some View, help: String,
+                        tipAlignment: Alignment, isOn: Bool, enabled: Bool,
                         action: @escaping () -> Void) -> some View {
         let isHovered = hoveredHelp == help
+        let fill: Double = isOn ? 0.28 : (isHovered && enabled ? 0.18 : 0)
         return Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(.white.opacity(isHovered ? 0.18 : 0), in: .rect(cornerRadius: 5))
+            content
+                .foregroundStyle(.white.opacity(enabled ? 1 : 0.35))
+                .frame(minWidth: 22, minHeight: 22)
+                .padding(.horizontal, 1)
+                .background(.white.opacity(fill), in: .rect(cornerRadius: 5))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .help(help)
         .onHover { inside in
             if inside {

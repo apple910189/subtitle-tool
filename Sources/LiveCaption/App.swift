@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: NSPanel!
     private var statusItem: NSStatusItem!
     private let controller = CaptionController()
+    /// 滑鼠穿透的唯一狀態來源。控制列和選單列都改這裡，兩邊才不會不同步。
+    private let overlay = OverlayState()
     private let log = AppLog("ui")
 
     /// 字幕條的固定高度。內容超過就從頂端裁掉——最新的字幕在底部，
@@ -60,12 +62,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let root = RootView(
             controller: controller,
+            overlay: overlay,
             setClickThrough: { [weak self] value in
                 self?.panel.ignoresMouseEvents = value
                 self?.updateStatusIcon()
                 self?.log.info("滑鼠穿透 = \(value)")
             },
-            onClose: { [weak self] in self?.panel.orderOut(nil) }
+            actions: PanelActions(
+                close: { [weak self] in self?.panel.orderOut(nil) },
+                recenter: { [weak self] in self?.recenter() },
+                revealTranscripts: { [weak self] in self?.revealTranscripts() },
+                revealLog: { [weak self] in self?.revealLog() },
+                toggleLoginItem: { [weak self] in self?.toggleLoginItem() ?? false },
+                quit: { [weak self] in self?.quit() }
+            )
         )
         let hosting = NSHostingView(rootView: root)
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
@@ -94,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
     private func updateStatusIcon() {
-        let through = panel.ignoresMouseEvents
+        let through = overlay.clickThrough
         statusItem.button?.image = NSImage(
             systemSymbolName: through ? "hand.raised.slash" : "captions.bubble",
             accessibilityDescription: through ? "即時字幕（滑鼠穿透中）" : "即時字幕"
@@ -118,96 +128,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildMenu()
     }
 
+    /// 功能都在字幕條底部的控制面板。選單列只留下面板「點不到」時的出口：
+    /// 面板被關掉、或滑鼠穿透開著時，只能從這裡救回來。
     private func rebuildMenu() {
         guard let menu = statusItem.menu else { return }
         menu.removeAllItems()
-
-        let toggle = NSMenuItem(
-            title: controller.isRunning ? "停止字幕" : "開始字幕",
-            action: #selector(toggleCaptions), keyEquivalent: "s"
-        )
-        toggle.target = self
-        menu.addItem(toggle)
 
         let show = NSMenuItem(title: "顯示字幕視窗", action: #selector(showPanel), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
 
-        menu.addItem(.separator())
-
-        for (index, source) in CaptionController.SourceLanguage.allCases.enumerated() {
-            let item = NSMenuItem(title: source.title,
-                                  action: #selector(selectSource(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            item.state = controller.source == source ? .on : .off
-            item.toolTip = "要轉成文字的語音是哪種語言。執行中切換會重新開始字幕。"
-            menu.addItem(item)
-        }
-
-        menu.addItem(.separator())
-
-        let needsTranslation = controller.source.needsTranslation
-        let translate = NSMenuItem(
-            title: needsTranslation ? "翻譯成中文" : "翻譯成中文（中文語音不需翻譯）",
-            action: needsTranslation ? #selector(toggleTranslation) : nil,
-            keyEquivalent: ""
-        )
-        translate.target = self
-        translate.isEnabled = needsTranslation
-        translate.state = controller.translationActive ? .on : .off
-        translate.toolTip = "關掉就只顯示語音轉出來的原文。執行中切換會重新開始字幕。"
-        menu.addItem(translate)
-
-        let copyAll = NSMenuItem(title: "複製全部字幕",
-                                 action: #selector(copyAllCaptions), keyEquivalent: "c")
-        copyAll.target = self
-        menu.addItem(copyAll)
-
-        let transcript = NSMenuItem(title: "打開逐字稿資料夾",
-                                    action: #selector(revealTranscripts), keyEquivalent: "")
-        transcript.target = self
-        menu.addItem(transcript)
-
-        menu.addItem(.separator())
-
         let clickThrough = NSMenuItem(
             title: "滑鼠穿透字幕", action: #selector(toggleClickThrough), keyEquivalent: ""
         )
         clickThrough.target = self
-        clickThrough.state = panel.ignoresMouseEvents ? .on : .off
+        clickThrough.state = overlay.clickThrough ? .on : .off
         menu.addItem(clickThrough)
-
-        let center = NSMenuItem(title: "重新置中", action: #selector(recenter), keyEquivalent: "")
-        center.target = self
-        menu.addItem(center)
-
-        menu.addItem(.separator())
-        let login = NSMenuItem(title: "登入時自動啟動",
-                               action: #selector(toggleLoginItem), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
-
-        let diagnostics = NSMenuItem(title: "打開記錄檔…",
-                                     action: #selector(revealLog), keyEquivalent: "")
-        diagnostics.target = self
-        menu.addItem(diagnostics)
 
         menu.addItem(.separator())
         let version = NSMenuItem(title: "即時字幕 \(AppVersion.display)", action: nil, keyEquivalent: "")
         version.isEnabled = false
         menu.addItem(version)
 
-        let quit = NSMenuItem(title: "結束", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "結束", action: #selector(quitFromMenu), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
-    }
-
-    @objc private func toggleCaptions() {
-        log.info("選單：\(controller.isRunning ? "停止" : "開始")字幕")
-        panel.orderFrontRegardless()
-        Task { await controller.toggle() }
     }
 
     @objc private func showPanel() {
@@ -216,22 +161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         describePanel("之後")
     }
 
-    @objc private func selectSource(_ sender: NSMenuItem) {
-        let all = CaptionController.SourceLanguage.allCases
-        guard all.indices.contains(sender.tag) else { return }
-        let source = all[sender.tag]
-        log.info("選單：來源語言 = \(source.rawValue)")
-        Task { await controller.setSource(source) }
-    }
-
-    @objc private func toggleTranslation() {
-        let next = !controller.translationEnabled
-        log.info("選單：翻譯 = \(next)")
-        Task { await controller.setTranslationEnabled(next) }
-    }
-
     /// 開這一輪的逐字稿所在資料夾，並選取當前這一份。
-    @objc private func revealTranscripts() {
+    private func revealTranscripts() {
         if let url = controller.transcriptURL,
            FileManager.default.fileExists(atPath: url.path) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -242,37 +173,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func copyAllCaptions() {
-        let text = controller.fullTranscriptText()
-        guard !text.isEmpty else {
-            log.notice("選單：複製全部字幕，但目前沒有內容")
-            return
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        log.info("選單：複製全部字幕（\(text.count) 字）")
-    }
-
+    /// 透過 overlay 改，RootView 的 onChange 會同步到 NSPanel。
     @objc private func toggleClickThrough() {
-        panel.ignoresMouseEvents.toggle()
-        updateStatusIcon()
-        log.info("選單：滑鼠穿透 = \(panel.ignoresMouseEvents)")
+        log.info("選單：滑鼠穿透 → \(!overlay.clickThrough)")
+        overlay.clickThrough.toggle()
     }
 
-    @objc private func recenter() {
+    private func recenter() {
         positionPanel()
         panel.orderFrontRegardless()
         describePanel("重新置中後")
     }
 
     /// 直接開記錄檔，使用者不必去翻路徑。
-    @objc private func revealLog() {
+    private func revealLog() {
         NSWorkspace.shared.open(URL(filePath: LogFile.shared.path))
     }
 
     /// SMAppService 要求 app 位在 /Applications，而且 bundle id 要穩定。
-    @objc private func toggleLoginItem() {
+    /// 回傳變更後是否為開啟。
+    private func toggleLoginItem() -> Bool {
         let service = SMAppService.mainApp
+        defer { log.info("登入時自動啟動 = \(service.status == .enabled)") }
         do {
             if service.status == .enabled {
                 try service.unregister()
@@ -286,9 +208,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 + "\n\n這項功能需要 app 放在 /Applications 底下，可執行 tools/install.sh 安裝。"
             alert.runModal()
         }
+        return service.status == .enabled
     }
 
-    @objc private func quit() {
+    @objc private func quitFromMenu() { quit() }
+
+    private func quit() {
         Task {
             await controller.stop()
             NSApp.terminate(nil)
@@ -302,22 +227,39 @@ extension AppDelegate: NSMenuDelegate {
     }
 }
 
-/// 包一層是為了讓 `clickThrough` 有個 SwiftUI 的真實狀態來源，
-/// 同時把值同步到 NSPanel。
+/// 滑鼠穿透狀態。放在 AppDelegate 擁有的物件裡，而不是 View 的 @State，
+/// 這樣選單列關掉穿透時，控制面板也會跟著重新出現。
+@Observable
+@MainActor
+final class OverlayState {
+    var clickThrough = false
+}
+
+/// 控制面板上需要 AppKit 才做得到的動作，由 AppDelegate 提供。
+struct PanelActions {
+    var close: () -> Void
+    var recenter: () -> Void
+    var revealTranscripts: () -> Void
+    var revealLog: () -> Void
+    /// 回傳切換後是否為開啟。
+    var toggleLoginItem: () -> Bool
+    var quit: () -> Void
+}
+
+/// 包一層是為了把 overlay 的穿透狀態同步到 NSPanel。
 private struct RootView: View {
     let controller: CaptionController
+    @Bindable var overlay: OverlayState
     let setClickThrough: (Bool) -> Void
-    let onClose: () -> Void
-
-    @State private var clickThrough = false
+    let actions: PanelActions
 
     var body: some View {
         CaptionOverlayView(
             controller: controller,
-            clickThrough: $clickThrough,
-            onClose: onClose
+            clickThrough: $overlay.clickThrough,
+            actions: actions
         )
-        .onChange(of: clickThrough) { _, newValue in setClickThrough(newValue) }
+        .onChange(of: overlay.clickThrough) { _, newValue in setClickThrough(newValue) }
     }
 }
 
