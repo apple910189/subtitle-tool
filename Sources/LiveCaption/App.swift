@@ -64,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var iconDragOrigin: NSPoint?
     /// 輪詢游標位置，決定字幕要不要退淡。
     private var pointerTimer: Timer?
+    /// layout(at:) 進行中，見該函式說明。
+    private var isLayingOut = false
     /// 釘選模式的主桌面（系統的桌面編號）。
     private var homeSpace: UInt64?
     /// 跟著字幕的全螢幕桌面：從主桌面直接進入的全螢幕（例如把影片切成全螢幕）。
@@ -332,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hideButtonOffset: CGVector {
         guard let rect = hideButtonRect,
               let height = controlPanel.contentView?.bounds.height else {
-            return CGVector(dx: 16 + iconSize / 2, dy: 18)
+            return CGVector(dx: 12 + iconSize / 2, dy: 18)
         }
         return CGVector(dx: rect.midX, dy: height - rect.midY)
     }
@@ -378,6 +380,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 以控制面板左下角為基準，控制面板在下、字幕緊貼在它上面。
     /// 兩個視窗的位置都只從這裡算，拖曳時才會一起移動、不會錯開。
     private func layout(at origin: NSPoint) {
+        // 搬字幕時會同步觸發 didMove／didResize → realignControlPanel；這裡馬上就會擺好控制列，
+        // 不用它插手（否則縮放的每一步都多排一次視窗、多寫一行記錄）。
+        isLayingOut = true
+        defer { isLayingOut = false }
         // 先搬字幕再搬控制面板：控制面板是字幕的子視窗，搬字幕時它會被一起平移，
         // 順序反過來的話控制面板會被多移一次。
         panel.setFrame(
@@ -475,10 +481,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 而且非作用中 App 也收不到 mouseMoved。每秒 10 次只是比對幾個矩形，成本可忽略。
     private func startPointerTracking() {
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updatePointerInside() }
+            MainActor.assumeIsolated {
+                self?.updatePointerInside()
+                self?.guardControlAlignment()
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
+    }
+
+    /// 保險：控制列偶爾會跟字幕分家（使用者截圖：只改大小不會發 didMove、跨桌面拖曳後子視窗沒跟準），
+    /// 通知漏掉的情況靠這裡每 0.1 秒補一次。按著滑鼠時不動手，免得跟系統拖曳或自己的縮放搶位置；
+    /// 字幕在別的桌面時也不動，realign 會把視窗排到前面。
+    private func guardControlAlignment() {
+        guard NSEvent.pressedMouseButtons == 0, panel.isVisible, panel.isOnActiveSpace else { return }
+        realignControlPanel()
     }
 
     private func updatePointerInside() {
@@ -771,13 +788,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 收起再排回前面（orderOut ＋ orderFront）會讓視窗落在目前的桌面。
     private func installSpaceSync() {
         // 系統拖曳（performDrag）是非同步的，拖完沒有回呼；改看字幕視窗移動的通知，每次移動後對齊控制列。
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            let window = note.object as? NSWindow
-            MainActor.assumeIsolated {
-                guard let self, window === self.panel else { return }
-                self.realignControlPanel()
+        // 只改大小（例如拉右邊）不會發 didMove，所以 didResize 也要看，否則控制列寬度會跟不上。
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+            NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { [weak self] note in
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard let self, window === self.panel else { return }
+                    self.realignControlPanel()
+                }
             }
         }
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -899,7 +919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 控制列（子視窗）對齊字幕下方。系統拖曳跨桌面時子視窗偶爾會跟歪（使用者截圖），
     /// 字幕每次移動、換桌面後都以字幕的位置為準重新擺一次。
     private func realignControlPanel() {
-        guard !isCollapsed else { return }
+        guard !isCollapsed, !isLayingOut else { return }
         let frame = panel.frame
         let expected = NSRect(x: frame.minX, y: frame.minY - controlHeight,
                               width: frame.width, height: controlHeight)

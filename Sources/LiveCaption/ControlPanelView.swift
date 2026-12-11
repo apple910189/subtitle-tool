@@ -24,7 +24,7 @@ struct ControlPanelView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             actions.contentHeightChanged(height)
         }
-        .padding(.horizontal, 16)
+        // 不留左右內距：控制列視窗跟字幕面板同寬，左右邊要跟字幕面板切齊。
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .animation(.easeOut(duration: 0.1), value: hoveredHelp)
         .onHover { inside in

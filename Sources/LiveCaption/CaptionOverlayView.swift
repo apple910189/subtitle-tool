@@ -109,8 +109,9 @@ struct CaptionOverlayView: View {
 
     /// 上、左、右三邊和兩個上角可以拖。底邊貼著控制面板，不開放。
     private var resizeHandles: some View {
-        let edge: CGFloat = 6
-        let corner: CGFloat = 14
+        // 角落的感應區放大：14 點太小，滑鼠很難剛好停在角上（使用者回報）。
+        let edge: CGFloat = 8
+        let corner: CGFloat = 26
         return ZStack {
             VStack {
                 handle(.top).frame(height: edge).padding(.horizontal, corner)
@@ -127,7 +128,10 @@ struct CaptionOverlayView: View {
                     Spacer()
                     ZStack {
                         // 右上角畫一個看得見的握把，游標在 app 上時才出現，提示「這裡可以拉」。
+                        // 握把維持原本 14 點大小貼在角上，只有感應區變大。
                         ResizeGrip()
+                            .frame(width: 14, height: 14)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                             .opacity(overlay.pointerInside ? 0.6 : 0)
                             .allowsHitTesting(false)
                         handle([.top, .right])
