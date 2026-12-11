@@ -21,6 +21,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsPositioned = false
     /// 按鈕提示浮窗：獨立視窗才能浮出控制列範圍、跟著滑鼠走。
     private var tooltipPanel: NSPanel!
+    /// 交還鍵盤用的隱形視窗，見 surrenderKeyboard。
+    private lazy var keyboardSink: NSPanel = {
+        let sink = KeyablePanel(contentRect: NSRect(x: -10000, y: -10000, width: 1, height: 1),
+                                styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: true)
+        sink.alphaValue = 0
+        sink.ignoresMouseEvents = true
+        sink.hasShadow = false
+        // 跨所有桌面：排到前面時才不會把使用者帶去別的桌面。
+        sink.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        return sink
+    }()
     private var tooltipHost: NSHostingView<TooltipView>!
     /// 提示顯示時，每幀把它搬到游標上方。
     private var tooltipTimer: Timer?
@@ -546,10 +558,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return String(describing: type(of: window))
     }
 
-    /// 字幕面板為了 ⌘C 會在被點時暫時拿走鍵盤；游標一離開 app 就還回去，
-    /// 這樣回到影片上按空白鍵還是給播放器，不必先點一下影片。
-    /// 沒有「交出 key」的公開 API（resignKey 文件明說不要直接呼叫），
-    /// 收起再放回視窗就會失去 key 狀態，鍵盤自然回到作用中的 App（影片播放器）。
     // MARK: - 快捷鍵隱藏／顯示
 
     private func installToggleShortcut() {
@@ -603,13 +611,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 錄完把鍵盤還給影片播放器，不然空白鍵會一直送到設定視窗。
-    /// 沒有交出 key 的公開 API，跟 releaseKeyboard 一樣收起再放回去。一般視窗模式下 app 本來就是作用中的，不用還。
+    /// 跟 releaseKeyboard 一樣交給 surrenderKeyboard。一般視窗模式下 app 本來就是作用中的，不用還。
     private func releaseSettingsKeyboard() {
         guard overlay.pinnedOnTop, settingsPanel.isKeyWindow else { return }
-        detachSettingsPanel()
-        settingsPanel.orderOut(nil)
-        settingsPanel.orderFrontRegardless()
-        attachSettingsPanel()
+        surrenderKeyboard()
     }
 
     /// 錄製中按下的鍵。回傳 true 表示吃掉這個事件。
@@ -982,15 +987,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return [show, move]
     }
 
+    /// 字幕面板為了 ⌘C 會在被點時暫時拿走鍵盤；游標一離開 app 就還回去，
+    /// 這樣回到影片上按空白鍵還是給播放器，不必先點一下影片。
     private func releaseKeyboard() {
         // 只有懸浮字幕模式需要：那時 app 不是作用中，字幕卻攔著鍵盤。
         // 一般視窗模式下 app 是作用中的，鍵盤本來就該在這裡，使用者點別的 app 就會交出去。
         guard overlay.pinnedOnTop, panel.isKeyWindow, !isCollapsed,
               panel.isOnActiveSpace else { return }
-        detachControlPanel()
-        panel.orderOut(nil)
-        showPanels()
-        log.info("字幕面板交還鍵盤")
+        surrenderKeyboard()
+        log.info("字幕面板交還鍵盤（之後 key=\(panel.isKeyWindow)）")
+    }
+
+    /// 沒有「交出 key」的公開 API。原本把字幕面板 orderOut 再排回來，但收起的那一瞬間畫面會閃一下（v0.1.50 回報）。
+    /// 改成讓一個看不見的視窗先接走 key、再把它收起：收起的是 key window，鍵盤一樣回到作用中的 App，
+    /// 字幕本身從頭到尾都沒離開畫面。
+    private func surrenderKeyboard() {
+        // 暫時不讓字幕面板成為 key，免得 AppKit 收起隱形視窗後又把 key 交回給它。
+        (panel as? CaptionPanel)?.keyAllowed = false
+        keyboardSink.orderFrontRegardless()
+        keyboardSink.makeKey()
+        keyboardSink.orderOut(nil)
+        (panel as? CaptionPanel)?.keyAllowed = true
     }
 
     /// 選單列圖示要反映穿透狀態，否則使用者不知道自己為什麼點不到字幕。
@@ -1157,8 +1174,14 @@ extension AppDelegate: NSMenuDelegate {
 /// 只是鍵盤暫時給這裡，游標離開後由 AppDelegate.releaseKeyboard 還回去。
 /// 無邊框視窗預設 canBecomeKey 是 false，所以要子類別。
 final class CaptionPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// 交還鍵盤的那一刻暫時關掉，見 AppDelegate.surrenderKeyboard。
+    var keyAllowed = true
+    override var canBecomeKey: Bool { keyAllowed }
+}
 
+/// 無邊框、可以成為 key 的面板，給 AppDelegate.keyboardSink 用。
+final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
 }
 
 extension AppDelegate: NSWindowDelegate {
