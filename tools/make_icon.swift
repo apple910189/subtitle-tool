@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// 產生 LiveCaption 的 app 圖示（紫色漸層底，一行行往上捲的字幕線條）：Resources/AppIcon.icns。
+// 產生 LiveCaption 的 app 圖示（明亮粉紫漸層底，一行行往上捲的白色字幕線條）：Resources/AppIcon.icns。
 //
 // 為什麼用 CoreGraphics 腳本畫、而不是放一張設計稿：這台機器沒有 SVG 轉檔工具，
 // 用程式畫可以不裝任何東西就重現，要調色或改圖形改數字重跑就好。
@@ -30,9 +30,9 @@ func draw(size: Int) -> CGImage {
     let orb = CGPoint(x: 512, y: 420)
 
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x12062B, 0.5))
+    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x3B2A8C, 0.35))
     ctx.addPath(tilePath)
-    ctx.setFillColor(color(0x2E1065))
+    ctx.setFillColor(color(0x9F8CF5))
     ctx.fillPath()
     ctx.restoreGState()
 
@@ -40,12 +40,16 @@ func draw(size: Int) -> CGImage {
     ctx.addPath(tilePath)
     ctx.clip()
 
-    // 背景：從光源向外由亮紫轉深靛紫。不放星星等裝飾，畫面只留字幕線條。
+    // 背景：明亮的粉紫／長春花藍（參考夢幻光感的配色），左上偏淡紫、右下偏藍紫，
+    // 再從最新一行字幕附近打一團白光。原本的深紫夜空在 Dock 上顯得太暗。
     let bg = CGGradient(colorsSpace: nil,
-                        colors: [color(0x8B5CF6), color(0x5B21B6), color(0x2A0D5E), color(0x150636)] as CFArray,
-                        locations: [0, 0.35, 0.75, 1])!
-    ctx.drawRadialGradient(bg, startCenter: orb, startRadius: 0, endCenter: orb, endRadius: 760,
-                           options: [.drawsAfterEndLocation])
+                        colors: [color(0xD4C6FF), color(0x9F86F4), color(0x7480EC)] as CFArray,
+                        locations: [0, 0.55, 1])!
+    ctx.drawLinearGradient(bg, start: CGPoint(x: 150, y: 924), end: CGPoint(x: 880, y: 100), options: [])
+    let glow = CGGradient(colorsSpace: nil,
+                          colors: [color(0xFFFFFF, 0.55), color(0xF3EEFF, 0.2), color(0xFFFFFF, 0)] as CFArray,
+                          locations: [0, 0.4, 1])!
+    ctx.drawRadialGradient(glow, startCenter: orb, startRadius: 0, endCenter: orb, endRadius: 380, options: [])
 
     // 主角：一行行字幕。每行一條實線，越上面越淡，像舊字幕往上捲走；
     // 最下面一行最亮、還沒打完，尾端一顆發光的游標，表示字幕正在即時出現。
@@ -54,8 +58,8 @@ func draw(size: Int) -> CGImage {
     let gap: CGFloat = 28          // 同一行字詞之間的空隙
     // 三行實線（不分字詞段落）：形狀單純，縮到 Dock 的小尺寸也看得清楚。
     let lines: [(y: CGFloat, words: [CGFloat], alpha: CGFloat, hex: UInt32)] = [
-        (645, [564], 0.40, 0xDDD6FE),
-        (520, [564], 0.75, 0xF5F3FF),
+        (645, [564], 0.6, 0xFFFFFF),
+        (520, [564], 0.82, 0xFFFFFF),
         (395, [400], 1.00, 0xFFFFFF),
     ]
     var cursorX: CGFloat = left
@@ -64,10 +68,11 @@ func draw(size: Int) -> CGImage {
         for w in line.words {
             let r = CGRect(x: x, y: line.y - lineH / 2, width: w, height: lineH)
             ctx.saveGState()
-            if i == lines.count - 1 {
-                // 最新一行帶一點光暈，視線會先落在這裡。
-                ctx.setShadow(offset: .zero, blur: 26, color: color(0xE9D5FF, 0.9))
-            }
+            // 底色變亮後白線容易糊掉，每行墊一層淡紫陰影當輪廓；
+            // 最新一行陰影再重一點，視線會先落在這裡。
+            let last = i == lines.count - 1
+            ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: last ? 28 : 18,
+                          color: color(0x5B3FD1, last ? 0.45 : 0.25))
             ctx.addPath(CGPath(roundedRect: r, cornerWidth: lineH / 2, cornerHeight: lineH / 2, transform: nil))
             ctx.setFillColor(color(line.hex, line.alpha))
             ctx.fillPath()
@@ -79,7 +84,7 @@ func draw(size: Int) -> CGImage {
     // 游標：細長的直條加光暈。
     let cursor = CGRect(x: cursorX - 4, y: lines.last!.y - 46, width: 22, height: 92)
     ctx.saveGState()
-    ctx.setShadow(offset: .zero, blur: 30, color: color(0xC4B5FD, 1))
+    ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 28, color: color(0x5B3FD1, 0.5))
     ctx.addPath(CGPath(roundedRect: cursor, cornerWidth: 10, cornerHeight: 10, transform: nil))
     ctx.setFillColor(color(0xFFFFFF))
     ctx.fillPath()
