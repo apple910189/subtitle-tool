@@ -47,16 +47,16 @@ func draw(size: Int) -> CGImage {
     ctx.drawRadialGradient(bg, startCenter: orb, startRadius: 0, endCenter: orb, endRadius: 760,
                            options: [.drawsAfterEndLocation])
 
-    // 主角：一行行字幕。每行由幾段「字詞」組成，越上面越淡，像舊字幕往上捲走；
+    // 主角：一行行字幕。每行一條實線，越上面越淡，像舊字幕往上捲走；
     // 最下面一行最亮、還沒打完，尾端一顆發光的游標，表示字幕正在即時出現。
     let left: CGFloat = 230
     let lineH: CGFloat = 56
     let gap: CGFloat = 28          // 同一行字詞之間的空隙
-    // 三行：行數少、線條粗，縮到 Dock 的小尺寸也看得清楚。
+    // 三行實線（不分字詞段落）：形狀單純，縮到 Dock 的小尺寸也看得清楚。
     let lines: [(y: CGFloat, words: [CGFloat], alpha: CGFloat, hex: UInt32)] = [
-        (645, [170, 230, 140], 0.40, 0xDDD6FE),
-        (520, [240, 140, 180], 0.75, 0xF5F3FF),
-        (395, [180, 240], 1.00, 0xFFFFFF),
+        (645, [564], 0.40, 0xDDD6FE),
+        (520, [564], 0.75, 0xF5F3FF),
+        (395, [400], 1.00, 0xFFFFFF),
     ]
     var cursorX: CGFloat = left
     for (i, line) in lines.enumerated() {
