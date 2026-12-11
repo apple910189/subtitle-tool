@@ -46,6 +46,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/LiveCaption"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+# 圖示由 tools/make_icon.swift 產生；Info.plist 的 CFBundleIconFile 指向它。
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # 簽名身分決定 TCC 會不會記住你的授權。
 #

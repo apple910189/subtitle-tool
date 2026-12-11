@@ -69,8 +69,12 @@ struct SettingsView: View {
             }
         }
         .font(.system(size: 12))
+        // 滑桿、按鈕等系統控制項的強調色跟著紫白主題。
+        .tint(Theme.violet)
         .padding(16)
         .frame(width: 360)
+        // HUD 視窗本身是灰黑毛玻璃，疊一層半透明夜空紫，跟字幕、控制列同一個調子。
+        .background(Theme.panelGradient.opacity(0.7))
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -88,7 +92,7 @@ struct SettingsView: View {
                 .padding(.vertical, 3)
                 .frame(minWidth: 120, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(recording ? Color.accentColor : .secondary.opacity(0.5)))
+                    .strokeBorder(recording ? Theme.lavender : .secondary.opacity(0.5)))
             Spacer()
             Button(recording ? "取消" : "錄製") {
                 overlay.recordingShortcut = recording ? nil : action
@@ -109,7 +113,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.lavender)
             content()
         }
     }

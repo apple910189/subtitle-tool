@@ -101,7 +101,7 @@ struct ControlPanelView: View {
             Spacer(minLength: 8)
             Text("\(AppVersion.display) · 按住空白處拖曳可移動")
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.45))
+                .foregroundStyle(Theme.lavender.opacity(0.55))
                 .lineLimit(1)
                 .allowsHitTesting(false)
             // 隱藏（取代原本的關閉）：縮成小圖標，圖標留在這顆按鈕的位置，原地點一下就恢復。
@@ -118,7 +118,10 @@ struct ControlPanelView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background { WindowDragArea(actions: actions) }
-        .background(.black.opacity(0.75), in: .rect(cornerRadius: 9))
+        .background(Theme.panelGradient.opacity(0.85), in: .rect(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9)
+            .strokeBorder(Theme.lavender.opacity(0.25), lineWidth: 1)
+            .allowsHitTesting(false))
     }
 
     // MARK: - 元件
@@ -141,7 +144,7 @@ struct ControlPanelView: View {
 
     private var divider: some View {
         Rectangle()
-            .fill(.white.opacity(0.2))
+            .fill(Theme.lavender.opacity(0.25))
             .frame(width: 1, height: 14)
             .padding(.horizontal, 2)
     }
@@ -177,13 +180,15 @@ struct ControlPanelView: View {
                         isOn: Bool, enabled: Bool,
                         action: @escaping () -> Void) -> some View {
         let isHovered = hoveredHelp == help
-        let fill: Double = isOn ? 0.28 : (isHovered && enabled ? 0.18 : 0)
+        // 開著用主色紫、hover 用淡紫，跟圖示同色系。
+        let fill: Color = isOn ? Theme.violet.opacity(0.85)
+            : (isHovered && enabled ? Theme.lavender.opacity(0.2) : .clear)
         return Button(action: action) {
             content
                 .foregroundStyle(.white.opacity(enabled ? 1 : 0.35))
                 .frame(minWidth: 22, minHeight: 22)
                 .padding(.horizontal, 1)
-                .background(.white.opacity(fill), in: .rect(cornerRadius: 5))
+                .background(fill, in: .rect(cornerRadius: 5))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -305,10 +310,10 @@ struct CollapsedIconView: View {
             .foregroundStyle(.white)
             .frame(width: 40, height: 40)
             // 原本是半透明黑底，深色畫面上幾乎看不到、縮小後找不回來。
-            // 改用飽和的橘色加白框，跟字幕譯文的暖黃同一色系。
-            .background(Color(red: 1.0, green: 0.48, blue: 0.1), in: .circle)
+            // 用飽和的紫色漸層加白框（紫白主題），深色、淺色畫面上都還找得到。
+            .background(Theme.orbGradient, in: .circle)
             .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+            .shadow(color: Theme.violet.opacity(0.6), radius: 5, y: 1)
             .opacity(hovered ? 1 : 0.85)
             .animation(.easeOut(duration: 0.15), value: hovered)
             .overlay { WindowDragArea(onBegin: onBegin, onDrag: onDrag, onClick: onClick) }
@@ -329,7 +334,7 @@ struct TooltipView: View {
             .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(.black.opacity(0.9), in: .rect(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.2)))
+            .background(Theme.panelGradient.opacity(0.95), in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.lavender.opacity(0.35)))
     }
 }

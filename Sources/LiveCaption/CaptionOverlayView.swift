@@ -37,8 +37,12 @@ struct CaptionOverlayView: View {
             history
             statusRow
         }
-        .background(.black.opacity(overlay.displayedBackgroundOpacity),
+        // 紫白主題（Theme）：夜空深紫底，邊框一道淡淡的薰衣草光，跟著背景透明度一起變淡。
+        .background(Theme.panelGradient.opacity(overlay.displayedBackgroundOpacity),
                     in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(Theme.lavender.opacity(0.35 * overlay.displayedBackgroundOpacity), lineWidth: 1)
+            .allowsHitTesting(false))
         // 面板空白處（捲動區外的邊）也能拖。放在底色之後、內容之下。
         .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
         .overlay { resizeHandles }
@@ -156,7 +160,7 @@ struct CaptionOverlayView: View {
                   tint: .white.opacity(0.7))
         case .running:
             if controller.lines.isEmpty && controller.volatileText.isEmpty {
-                label("正在聆聽系統音訊…", systemImage: "waveform", tint: .white.opacity(0.7))
+                label("正在聆聽系統音訊…", systemImage: "waveform", tint: Theme.lavender.opacity(0.85))
             }
         }
     }
@@ -211,7 +215,8 @@ private struct CaptionRow: View {
             if let translated {
                 Text(translated)
                     .font(.system(size: overlay.fontSize + 3, weight: .semibold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.42))
+                    // 譯文用薰衣草紫（原本暖黃），跟紫白主題一致，又跟白色原文分得開。
+                    .foregroundStyle(Theme.lavender)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -259,7 +264,7 @@ private struct CaptionRow: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
-                .background(.white.opacity(0.18), in: .rect(cornerRadius: 5))
+                .background(Theme.violet.opacity(0.6), in: .rect(cornerRadius: 5))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
