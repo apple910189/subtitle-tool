@@ -16,6 +16,7 @@
    - 先跑 `tools/build_app.sh` 或 `tools/restart.sh` 讓版本遞增，**再用遞增後的版本**寫 message。
    - 只改文件、沒動 `Sources/` 或 `Package.swift` 時版本不會遞增，沿用目前版本即可。
 3. commit message 內文用中文條列說明改了什麼。
+4. **commit 之後一律 push**（`git push origin main`），不用再問使用者。
 
 **為什麼：** 曾經有一次 commit 混進了不是自己寫的改動，而且沒標版本，事後很難對應到 app 裡顯示的版本。
 
