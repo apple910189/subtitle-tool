@@ -504,10 +504,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 字幕在別的桌面時，游標經過同一塊位置不算在 app 上；否則離開時會觸發 releaseKeyboard，
         // 把另一個桌面上的字幕排到最上層，切回去時看起來像自己跳上來。
         if !isCollapsed && controlPanel.isVisible && panel.isOnActiveSpace {
-            // 字幕面板現在整塊都是內容，直接看視窗範圍。
             // 調設定時游標在設定視窗上，也要算「在 app 上」，否則一邊拉滑桿一邊在退淡、看不出效果。
-            inside = panel.frame.contains(mouse) || controlPanel.frame.contains(mouse)
+            let overControls = controlPanel.frame.contains(mouse)
                 || (settingsPanel.isVisible && settingsPanel.frame.contains(mouse))
+            let overCaption = panel.frame.contains(mouse)
+            if overlay.fadeWhenPointerAway && !overlay.pointerInside {
+                // 已經退淡時，游標掃過字幕不恢復，要碰到控制列才恢復：字幕面板通常很大、蓋在影片上，
+                // 看影片時游標經過一下就整塊亮起來很干擾（使用者要求）。
+                // 例外是在字幕上按下滑鼠（要反白、拖曳或拉邊框），這時看不清楚字反而礙事；
+                // 開了穿透時那一下是點到底下的影片，不算。
+                let clickedCaption = overCaption && !panel.ignoresMouseEvents
+                    && NSEvent.pressedMouseButtons != 0
+                inside = overControls || clickedCaption
+            } else {
+                // 已經亮著時仍以字幕＋控制列整塊範圍判斷，從控制列移到字幕上讀字、反白不會又退淡。
+                inside = overCaption || overControls
+            }
         }
         if inside != overlay.pointerInside {
             overlay.pointerInside = inside
@@ -1354,7 +1366,7 @@ final class OverlayState {
 
     /// 游標是否在字幕或控制面板上。由 AppDelegate 輪詢游標位置更新，不存檔。
     /// 看影片時游標不在上面，字幕就退到最淡，盡量不擋畫面；
-    /// 游標移過來（要操作或要讀）才回到滑桿設定的明暗度。
+    /// 游標移到控制列（或已亮著時留在字幕上）才回到滑桿設定的明暗度，見 `updatePointerInside()`。
     var pointerInside = true
 
     /// 「游標離開時退淡」開關。有人看影片時想一直看清楚字幕，所以做成可關。
