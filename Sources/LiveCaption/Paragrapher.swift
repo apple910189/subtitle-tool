@@ -86,7 +86,7 @@ actor Paragrapher {
         let response = try await session.respond(
             to: "Fragments:\n\(numbered)",
             generating: Breaks.self,
-            options: GenerationOptions(samplingMode: .greedy)
+            options: GenerationOptions(sampling: .greedy)
         )
         // 模型回的是 1 起算的編號，轉成索引並丟掉不合理的值。
         let indices = Set(response.content.newParagraphStarts.map { $0 - 1 })
