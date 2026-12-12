@@ -14,7 +14,7 @@
    - 類型用中文：`新增：`、`修正：`、`調整：`、`文件：` 等。
    - 版本取自 `Resources/Info.plist` 的 `CFBundleShortVersionString`。
    - 先跑 `tools/build_app.sh` 或 `tools/restart.sh` 讓版本遞增，**再用遞增後的版本**寫 message。
-   - 只改文件、沒動 `Sources/` 或 `Package.swift` 時版本不會遞增，沿用目前版本即可。
+   - 只改文件、沒動 `Sources/`、`Package.swift`、`Resources/AppIcon.icns` 時版本不會遞增，沿用目前版本即可。
 3. commit message 內文用中文條列說明改了什麼。
 4. **commit 之後一律 push**（`git push origin main`），不用再問使用者。
 
@@ -30,7 +30,7 @@
 | `./tools/install.sh` | 打包（版本自動遞增）並裝到 `/Applications`（「登入時自動啟動」需要），不會開 app |
 | `./tools/update.sh` | 跑 `install.sh`、確認舊版已結束、清掉 Dock 上指向 `dist/` 等舊路徑的 LiveCaption 圖示，再開 `/Applications` 的新版。**改完程式碼跑這支**（使用者要求建置時順便安裝）。根目錄的 `更新 LiveCaption.command` 是給使用者在 Finder 點兩下用的入口，邏輯只放在 `update.sh` |
 
-- 版本遞增機制：`build_app.sh` 比對 `Sources/` 與 `Package.swift` 的雜湊，有變才把 patch 版本和 build 號加一。版本號只存在 `Resources/Info.plist`。
+- 版本遞增機制：`build_app.sh` 比對 `Sources/`、`Package.swift` 與 `Resources/AppIcon.icns` 的雜湊，有變才把 patch 版本和 build 號加一。圖示算進來是因為換圖示也是看得到的改動。換了圖示 Dock 仍顯示舊的，是 Dock 自己的圖示快取（`DARWIN_USER_CACHE_DIR` 下的 `com.apple.dock.iconcache`），`killall Dock`、升版都刷不掉，`update.sh` 會在圖示變動時刪掉它。版本號只存在 `Resources/Info.plist`。
 - 記錄檔：`~/Library/Logs/LiveCaption.log`。視窗位置、穿透狀態等診斷資訊都寫在這裡。
 - LiveCaption 是 `.regular` app（出現在 Dock，選單列圖示仍保留當備用出口）。視窗都是 nonactivatingPanel，UI 改動仍以請使用者手動確認為主。
 

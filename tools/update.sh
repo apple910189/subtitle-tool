@@ -5,12 +5,18 @@
 # 開過或釘選過的話，Dock 會留著指向那份（或其他舊路徑）的圖示，點下去開到的是
 # 舊版，或 Dock 上同時出現兩個 LiveCaption。指向 /Applications 的釘選會保留——
 # 它本來就會開到剛裝好的新版。
+#
+# 換了圖示時還要清 Dock 自己的圖示快取（見下方 ICON_CHANGED）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 DEST="/Applications/LiveCaption.app"
 PROC="LiveCaption.app/Contents/MacOS/LiveCaption"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+# 安裝前先記下舊圖示，裝完比對，才知道要不要清 Dock 的圖示快取。
+icon_hash() { shasum "$1/Contents/Resources/AppIcon.icns" 2>/dev/null | cut -d' ' -f1; }
+OLD_ICON="$(icon_hash "$DEST")"
 
 # install.sh 會打包（版本自動遞增）、關掉舊版、複製到 /Applications。
 ./tools/install.sh
@@ -27,8 +33,15 @@ fi
 
 echo
 echo "==> 讓系統以 /Applications 那份為準"
-# 註銷 dist/ 那份，Spotlight、open -a、Dock 才不會挑到它。
-[ -d dist/LiveCaption.app ] && "$LSREGISTER" -u "$PWD/dist/LiveCaption.app" 2>/dev/null || true
+# 註銷 /Applications 以外所有登記過的 LiveCaption.app（dist/、改名前的舊專案目錄、
+# 早就刪掉的路徑都有可能留著），Spotlight、open -a、Dock 才不會挑到它們。
+"$LSREGISTER" -dump 2>/dev/null \
+    | sed -nE 's/^path:[[:space:]]+(.*LiveCaption\.app) \(0x[0-9a-f]+\)$/\1/p' | sort -u \
+    | while IFS= read -r app; do
+        [ "$app" = "$DEST" ] && continue
+        echo "    註銷 $app"
+        "$LSREGISTER" -u "$app" 2>/dev/null || true
+    done
 "$LSREGISTER" -f "$DEST"
 
 echo "==> 清理 Dock 上的舊 LiveCaption 圖示"
@@ -70,14 +83,26 @@ if removed:
 print("\n".join(removed))
 PY
 )"
+RESTART_DOCK=0
 if [ -n "$REMOVED" ]; then
     echo "$REMOVED" | sed 's/^/    移除 /'
     defaults import com.apple.dock "$TMP/dock.plist"
-    # Dock 要重啟才會讀新設定；只有真的改了才重啟，免得每次更新 Dock 都閃一下。
-    killall Dock
+    RESTART_DOCK=1
 else
     echo "    沒有舊圖示"
 fi
+
+# 換了圖示的話，Dock 會繼續畫舊的：它有自己的圖示快取檔，killall Dock、touch
+# bundle、lsregister -f、升版本號都刷不掉（v0.1.60 換綠色時逐一實測，系統的
+# NSWorkspace 早就回報新圖示了，只有 Dock 還是舊的）。刪掉快取檔 Dock 會自己重建。
+if [ "$OLD_ICON" != "$(icon_hash "$DEST")" ]; then
+    echo "==> 圖示換了，清掉 Dock 的圖示快取"
+    rm -f "$(getconf DARWIN_USER_CACHE_DIR)com.apple.dock.iconcache"
+    RESTART_DOCK=1
+fi
+
+# Dock 要重啟才會讀新設定與新圖示；只有真的需要才重啟，免得每次更新 Dock 都閃一下。
+[ "$RESTART_DOCK" = 1 ] && killall Dock
 
 echo "==> 開啟 $DEST"
 open "$DEST"
