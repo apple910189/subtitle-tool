@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// 產生 LiveCaption 的 app 圖示（明亮粉紫漸層底，一行行往上捲的白色字幕線條）：Resources/AppIcon.icns。
+// 產生 LiveCaption 的 app 圖示（明亮綠色漸層底，一行行往上捲的白色字幕線條）：Resources/AppIcon.icns。
 //
 // 為什麼用 CoreGraphics 腳本畫、而不是放一張設計稿：這台機器沒有 SVG 轉檔工具，
 // 用程式畫可以不裝任何東西就重現，要調色或改圖形改數字重跑就好。
@@ -30,9 +30,9 @@ func draw(size: Int) -> CGImage {
     let orb = CGPoint(x: 512, y: 420)
 
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x3B2A8C, 0.35))
+    ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: color(0x14532D, 0.35))
     ctx.addPath(tilePath)
-    ctx.setFillColor(color(0x9F8CF5))
+    ctx.setFillColor(color(0x5CCB86))
     ctx.fillPath()
     ctx.restoreGState()
 
@@ -40,14 +40,14 @@ func draw(size: Int) -> CGImage {
     ctx.addPath(tilePath)
     ctx.clip()
 
-    // 背景：明亮的粉紫／長春花藍（參考夢幻光感的配色），左上偏淡紫、右下偏藍紫，
-    // 再從最新一行字幕附近打一團白光。原本的深紫夜空在 Dock 上顯得太暗。
+    // 背景：明亮的綠色，左上偏薄荷綠、右下偏深一點的翠綠，
+    // 再從最新一行字幕附近打一團白光。（之前是粉紫色；更早的深紫夜空在 Dock 上顯得太暗。）
     let bg = CGGradient(colorsSpace: nil,
-                        colors: [color(0xD4C6FF), color(0x9F86F4), color(0x7480EC)] as CFArray,
+                        colors: [color(0xC4F5D3), color(0x5FCF8A), color(0x23A35C)] as CFArray,
                         locations: [0, 0.55, 1])!
     ctx.drawLinearGradient(bg, start: CGPoint(x: 150, y: 924), end: CGPoint(x: 880, y: 100), options: [])
     let glow = CGGradient(colorsSpace: nil,
-                          colors: [color(0xFFFFFF, 0.55), color(0xF3EEFF, 0.2), color(0xFFFFFF, 0)] as CFArray,
+                          colors: [color(0xFFFFFF, 0.55), color(0xEEFFF3, 0.2), color(0xFFFFFF, 0)] as CFArray,
                           locations: [0, 0.4, 1])!
     ctx.drawRadialGradient(glow, startCenter: orb, startRadius: 0, endCenter: orb, endRadius: 380, options: [])
 
@@ -68,11 +68,11 @@ func draw(size: Int) -> CGImage {
         for w in line.words {
             let r = CGRect(x: x, y: line.y - lineH / 2, width: w, height: lineH)
             ctx.saveGState()
-            // 底色變亮後白線容易糊掉，每行墊一層淡紫陰影當輪廓；
+            // 底色變亮後白線容易糊掉，每行墊一層深綠陰影當輪廓；
             // 最新一行陰影再重一點，視線會先落在這裡。
             let last = i == lines.count - 1
             ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: last ? 28 : 18,
-                          color: color(0x5B3FD1, last ? 0.45 : 0.25))
+                          color: color(0x146B3A, last ? 0.45 : 0.25))
             ctx.addPath(CGPath(roundedRect: r, cornerWidth: lineH / 2, cornerHeight: lineH / 2, transform: nil))
             ctx.setFillColor(color(line.hex, line.alpha))
             ctx.fillPath()
@@ -84,7 +84,7 @@ func draw(size: Int) -> CGImage {
     // 游標：細長的直條加光暈。
     let cursor = CGRect(x: cursorX - 4, y: lines.last!.y - 46, width: 22, height: 92)
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 28, color: color(0x5B3FD1, 0.5))
+    ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 28, color: color(0x146B3A, 0.5))
     ctx.addPath(CGPath(roundedRect: cursor, cornerWidth: 10, cornerHeight: 10, transform: nil))
     ctx.setFillColor(color(0xFFFFFF))
     ctx.fillPath()
