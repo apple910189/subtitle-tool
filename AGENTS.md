@@ -27,7 +27,8 @@
 | `swift build` | 快速確認能編譯 |
 | `./tools/restart.sh` | 重新打包（版本自動遞增）、關掉舊的、開新版 |
 | `./tools/build_app.sh` | 只打包成 `dist/LiveCaption.app` |
-| `./tools/install.sh` | 打包（版本自動遞增）並裝到 `/Applications`（「登入時自動啟動」需要）。**改完程式碼跑這支**，再 `open -a /Applications/LiveCaption.app` 開新版（使用者要求建置時順便安裝） |
+| `./tools/install.sh` | 打包（版本自動遞增）並裝到 `/Applications`（「登入時自動啟動」需要），不會開 app |
+| `./tools/update.sh` | 跑 `install.sh`、確認舊版已結束、清掉 Dock 上指向 `dist/` 等舊路徑的 LiveCaption 圖示，再開 `/Applications` 的新版。**改完程式碼跑這支**（使用者要求建置時順便安裝） |
 
 - 版本遞增機制：`build_app.sh` 比對 `Sources/` 與 `Package.swift` 的雜湊，有變才把 patch 版本和 build 號加一。版本號只存在 `Resources/Info.plist`。
 - 記錄檔：`~/Library/Logs/LiveCaption.log`。視窗位置、穿透狀態等診斷資訊都寫在這裡。

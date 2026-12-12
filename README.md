@@ -43,7 +43,7 @@
 
 只想建置不安裝：`./tools/build_app.sh`，產物在 `dist/LiveCaption.app`。
 
-改完程式碼要關掉舊的、開新版：`./tools/restart.sh`（重新打包 → 結束執行中的 app → 開 `dist/LiveCaption.app`）。
+改完程式碼要更新已安裝的版本並打開：`./tools/update.sh`（打包 → 裝到 `/Applications` → 清掉 Dock 上的舊圖示 → 開新版）。只想試跑、不安裝：`./tools/restart.sh`（重新打包 → 結束執行中的 app → 開 `dist/LiveCaption.app`）。
 
 版本號存在 `Resources/Info.plist`。`build_app.sh` 發現 `Sources/` 或 `Package.swift` 跟上次打包時不同，就自動把 patch 版本與 build 號加一；目前版本顯示在選單列選單最下方，以及字幕控制面板右側。
 
