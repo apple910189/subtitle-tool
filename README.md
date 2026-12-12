@@ -45,7 +45,7 @@
 
 改完程式碼要更新已安裝的版本並打開：在 Finder 點兩下專案根目錄的 `更新 LiveCaption.command`，或在終端機跑 `./tools/update.sh`（打包 → 裝到 `/Applications` → 清掉 Dock 上的舊圖示 → 開新版）。只想試跑、不安裝：`./tools/restart.sh`（重新打包 → 結束執行中的 app → 開 `dist/LiveCaption.app`）。
 
-版本號存在 `Resources/Info.plist`。`build_app.sh` 發現 `Sources/` 或 `Package.swift` 跟上次打包時不同，就自動把 patch 版本與 build 號加一；目前版本顯示在選單列選單最下方，以及字幕控制面板右側。
+版本號存在 `Resources/Info.plist`。`build_app.sh` 發現 `Sources/`、`Package.swift` 或 `Resources/AppIcon.icns` 跟上次打包時不同，就自動把 patch 版本與 build 號加一；目前版本顯示在選單列選單最下方，以及字幕控制面板右側。
 
 打包成 `.app` 不是為了好看，有兩個硬性理由：ScreenCaptureKit 需要「螢幕錄製」權限，
 而 TCC 是靠 bundle identifier 加簽名記住授權的，裸執行檔沒有穩定身分，

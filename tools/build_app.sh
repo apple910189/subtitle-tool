@@ -17,9 +17,12 @@ APP="dist/LiveCaption.app"
 # 所以這裡改的就是唯一的來源。比對原始碼雜湊而不是每次都加，是為了
 # 沒改東西重新打包時版本號不會亂跳。排序固定用 LC_ALL=C：不同終端機的
 # 語系排出來的檔名順序不同，雜湊就會不同，版本號會白白遞增。
+#
+# 圖示也算進來：換圖示是使用者看得到的改動，版本號要跟著變，才對得上 app 顯示的版本。
+# （Dock 不換新圖示是另一回事，那是 Dock 自己的快取，由 tools/update.sh 處理。）
 PLIST="Resources/Info.plist"
 HASH_FILE=".build/.version-source-hash"
-SOURCE_HASH="$(find Sources Package.swift -type f -print0 | LC_ALL=C sort -z \
+SOURCE_HASH="$(find Sources Package.swift Resources/AppIcon.icns -type f -print0 | LC_ALL=C sort -z \
     | xargs -0 shasum | shasum | cut -d' ' -f1)"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
