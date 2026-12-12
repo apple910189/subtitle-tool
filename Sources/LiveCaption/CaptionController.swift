@@ -161,10 +161,23 @@ final class CaptionController {
         await start()
     }
 
+    /// iCloud 同步把另一台 Mac 選的語言寫進 UserDefaults 後呼叫。
+    /// 字幕正在跑時不切：別台 Mac 的操作不該讓這台的字幕中途斷掉重開，下次按開始前再套用。
+    func reloadSourceFromDefaults() {
+        guard !isRunning,
+              let saved = UserDefaults.standard.string(forKey: Self.sourceDefaultsKey)
+                .flatMap(SourceLanguage.init(rawValue:)),
+              saved != source else { return }
+        source = saved
+        log.info("來源語言（iCloud 同步）= \(saved.rawValue)")
+    }
+
     // MARK: - 啟停
 
     func start() async {
         guard case .idle = state else { return }
+        // 執行中收到的同步語言在這裡補上。
+        reloadSourceFromDefaults()
         guard TranscriptionEngine.isAvailable else {
             state = .failed("這台 Mac 不支援系統語音辨識。")
             return

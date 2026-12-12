@@ -100,6 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         makeMainMenu()
         overlay.onPinnedChange = { [weak self] pinned in self?.applyPinned(pinned) }
         installToggleShortcut()
+        SettingsSync.shared.onRemoteApplied = { [weak self] in self?.reloadSyncedSettings() }
+        SettingsSync.shared.start()
         log.info("啟動完成 \(AppVersion.display)，記錄檔：\(LogFile.shared.path)")
         describePanel("啟動後")
     }
@@ -117,6 +119,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alpha=\(panel.alphaValue) level=\(panel.level.rawValue) \
             穿透=\(panel.ignoresMouseEvents) 螢幕=[\(screens)]
             """)
+    }
+
+    /// 另一台 Mac 改了設定、經 iCloud 套用到 UserDefaults 之後，把畫面上的狀態重讀一次。
+    private func reloadSyncedSettings() {
+        overlay.reloadFromDefaults()
+        let defaults = UserDefaults.standard
+        let width = defaults.object(forKey: SizeKeys.width) as? Double ?? Double(captionWidth)
+        let height = defaults.object(forKey: SizeKeys.height) as? Double ?? Double(captionHeight)
+        if CGFloat(width) != captionWidth || CGFloat(height) != captionHeight {
+            captionWidth = width
+            captionHeight = height
+            // 控制面板底邊不動，字幕往上長，跟使用者自己拖邊框一樣。
+            layout(at: controlPanel.frame.origin)
+        }
+        controller.reloadSourceFromDefaults()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -1386,6 +1403,24 @@ final class OverlayState {
         faded ? min(textOpacity, fadedTextOpacity) : textOpacity
     }
 
+    /// iCloud 同步套用了另一台 Mac 的設定後重讀。逐項比對再指定：didSet 會回寫 UserDefaults、
+    /// 釘選還會重建視窗，值沒變就不要碰。
+    func reloadFromDefaults() {
+        let fresh = OverlayState()
+        if backgroundOpacity != fresh.backgroundOpacity { backgroundOpacity = fresh.backgroundOpacity }
+        if textOpacity != fresh.textOpacity { textOpacity = fresh.textOpacity }
+        if controlOpacity != fresh.controlOpacity { controlOpacity = fresh.controlOpacity }
+        if fontSize != fresh.fontSize { fontSize = fresh.fontSize }
+        if fadeWhenPointerAway != fresh.fadeWhenPointerAway { fadeWhenPointerAway = fresh.fadeWhenPointerAway }
+        if fadedBackgroundOpacity != fresh.fadedBackgroundOpacity {
+            fadedBackgroundOpacity = fresh.fadedBackgroundOpacity
+        }
+        if fadedTextOpacity != fresh.fadedTextOpacity { fadedTextOpacity = fresh.fadedTextOpacity }
+        if toggleShortcut != fresh.toggleShortcut { toggleShortcut = fresh.toggleShortcut }
+        if settingsShortcut != fresh.settingsShortcut { settingsShortcut = fresh.settingsShortcut }
+        if pinnedOnTop != fresh.pinnedOnTop { pinnedOnTop = fresh.pinnedOnTop }
+    }
+
     func resetAppearance() {
         backgroundOpacity = Self.defaultBackgroundOpacity
         textOpacity = Self.defaultTextOpacity
@@ -1464,6 +1499,9 @@ enum LiveCaptionApp {
             dispatchMain()
         }
 
+        // 要在 AppDelegate（以及它擁有的 OverlayState）建立前先拉一次 iCloud 上的設定，
+        // 初始化讀 UserDefaults 時才會是另一台 Mac 最新的值，不用開起來再跳一次。
+        SettingsSync.shared.syncNow()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         retainedDelegate = delegate

@@ -9,6 +9,7 @@ import SwiftUI
 struct SettingsView: View {
 
     @Bindable var overlay: OverlayState
+    @Bindable private var sync = SettingsSync.shared
     /// 開關登入時自動啟動，回傳實際結果（可能因為 app 不在 /Applications 而失敗）。
     var setLoginItem: (Bool) -> Bool
 
@@ -58,6 +59,14 @@ struct SettingsView: View {
                 ))
                 .toggleStyle(.checkbox)
                 note("需要把 app 裝在「應用程式」資料夾（tools/install.sh）。")
+            }
+
+            section("同步") {
+                Toggle("用 iCloud 在多台 Mac 間同步設定", isOn: $sync.enabled)
+                    .toggleStyle(.checkbox)
+                // 固定佔兩行：設定視窗的高度只在打開時量一次，狀態文字變長也不會被截掉。
+                note(sync.status).lineLimit(2, reservesSpace: true)
+                note("同一個 Apple ID 的 Mac 共用外觀、字級、快捷鍵、字幕大小與語音語言；視窗位置各台分開。")
             }
 
             HStack {
