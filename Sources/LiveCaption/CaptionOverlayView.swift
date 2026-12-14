@@ -59,22 +59,26 @@ struct CaptionOverlayView: View {
 
     private var history: some View {
         ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 4) {
                 ForEach(controller.lines) { line in
                     CaptionRow(original: line.original, translated: line.translated,
-                               dimmed: false, overlay: overlay,
+                               dimmed: false,
+                               highlighted: controller.latestLineIDs.contains(line.id),
+                               overlay: overlay,
                                historyText: controller.historyText,
                                transcriptText: controller.fullTranscriptText)
                 }
                 if !controller.volatileText.isEmpty {
                     CaptionRow(original: controller.volatileText, translated: nil,
-                               dimmed: true, overlay: overlay,
+                               dimmed: true, highlighted: false, overlay: overlay,
                                historyText: controller.historyText,
                                transcriptText: controller.fullTranscriptText)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            // 每句自己帶 6 點左右內距（放高光底色），外圍內距相應縮小，字的位置跟原本差不多。
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .animation(.easeOut(duration: 0.3), value: controller.latestLineIDs)
             // 內容不滿一頁時貼底，跟原本「新字幕在底部」的習慣一致。
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottomLeading)
             // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。
@@ -201,6 +205,8 @@ private struct CaptionRow: View {
     let original: String
     let translated: String?
     let dimmed: Bool
+    /// 最新跳出的那一批：加底色和左側亮條，跟舊句子分開。
+    let highlighted: Bool
     var overlay: OverlayState
     let historyText: () -> String
     let transcriptText: () -> String
@@ -229,6 +235,23 @@ private struct CaptionRow: View {
         // 右側留位置給複製鈕，免得長句被它蓋住。
         .padding(.trailing, 28)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // 每句都留同樣的內距，只有高光的句子才畫底色：內距跟著高光變的話，
+        // 下一批出現時舊句子會整排跳動。
+        .padding(.vertical, 4)
+        .padding(.leading, 8)
+        .background {
+            if highlighted {
+                HStack(spacing: 0) {
+                    Theme.amethyst.frame(width: 3)
+                    Theme.violet.opacity(0.28)
+                }
+                .clipShape(.rect(cornerRadius: 6))
+                // 游標離開、字幕退淡時高光一起變淡，不會留一塊亮紫色在影片上。
+                .opacity(overlay.displayedTextOpacity)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if hovered && !dimmed {
                 copyButton

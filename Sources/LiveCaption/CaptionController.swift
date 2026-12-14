@@ -29,6 +29,9 @@ final class CaptionController {
     /// 字幕面板上的歷史，可以用滾輪往回看。
     /// 停止、切換語言或翻譯都不清空——只有關掉 app 才重來；逐字稿的內容另外在 `records`。
     private(set) var lines: [Line] = []
+    /// 最近一次定稿跳出來的那一批句子，面板上加高光，直到下一批出現。
+    /// 一段長的定稿會切成好幾句同時跳出，沒有高光的話混在舊句子裡分不出哪些是新的。
+    private(set) var latestLineIDs: Set<UUID> = []
     /// 還在變動中的那一句，灰字顯示。
     private(set) var volatileText: String = ""
     private(set) var state: State = .idle
@@ -243,9 +246,7 @@ final class CaptionController {
             let clockBox = ClockBox()
             try await transcription.start { [weak self] segments in
                 Task { @MainActor [weak self] in
-                    for segment in segments {
-                        self?.handle(segment, clock: clockBox.clock)
-                    }
+                    self?.handle(segments, clock: clockBox.clock)
                 }
             }
 
@@ -319,11 +320,18 @@ final class CaptionController {
 
     // MARK: - 結果處理
 
-    private func handle(_ segment: TranscriptionEngine.Segment, clock: SessionClock?) {
-        guard segment.isFinal else {
-            volatileText = segment.text
+    /// 同一個辨識結果切出來的句子整批處理，高光才能標成同一批。
+    private func handle(_ segments: [TranscriptionEngine.Segment], clock: SessionClock?) {
+        let finals = segments.filter(\.isFinal)
+        guard !finals.isEmpty else {
+            if let last = segments.last { volatileText = last.text }
             return
         }
+        latestLineIDs = Set(finals.map { handleFinal($0, clock: clock) })
+    }
+
+    /// 回傳新句子的 id。
+    private func handleFinal(_ segment: TranscriptionEngine.Segment, clock: SessionClock?) -> UUID {
 
         volatileText = ""
         let line = Line(original: segment.text)
@@ -339,6 +347,7 @@ final class CaptionController {
 
         // 只翻定稿的句子。暫定內容每秒變好幾次，翻了也只是閃爍。
         translation?.enqueue(id: line.id, text: segment.text)
+        return line.id
     }
 
     private func fill(id: UUID, translated: String) {
