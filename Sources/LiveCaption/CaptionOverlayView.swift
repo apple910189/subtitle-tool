@@ -63,7 +63,8 @@ struct CaptionOverlayView: View {
                 ForEach(controller.lines) { line in
                     CaptionRow(original: line.original, translated: line.translated,
                                dimmed: false,
-                               highlighted: controller.latestLineIDs.contains(line.id),
+                               highlighted: overlay.highlightLatest
+                                   && controller.latestLineIDs.contains(line.id),
                                overlay: overlay,
                                historyText: controller.historyText,
                                transcriptText: controller.fullTranscriptText)
@@ -241,9 +242,10 @@ private struct CaptionRow: View {
         .padding(.leading, 8)
         .background {
             if highlighted {
+                // 亮度滑桿調底色；左側亮條跟著等比例變，調暗時不會只剩一條刺眼的線。
                 HStack(spacing: 0) {
-                    Theme.amethyst.frame(width: 3)
-                    Theme.violet.opacity(0.28)
+                    Theme.amethyst.opacity(min(1, overlay.highlightOpacity * 3)).frame(width: 3)
+                    Theme.violet.opacity(overlay.highlightOpacity)
                 }
                 .clipShape(.rect(cornerRadius: 6))
                 // 游標離開、字幕退淡時高光一起變淡，不會留一塊亮紫色在影片上。

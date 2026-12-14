@@ -1346,6 +1346,19 @@ final class OverlayState {
     var fontSize: Double {
         didSet { UserDefaults.standard.set(fontSize, forKey: Keys.fontSize) }
     }
+    /// 最新一句的高光：開關與底色不透明度。有人覺得紫色底干擾看影片，所以做成可關、可調。
+    var highlightLatest: Bool {
+        didSet { UserDefaults.standard.set(highlightLatest, forKey: Keys.highlight) }
+    }
+    var highlightOpacity: Double {
+        didSet { UserDefaults.standard.set(highlightOpacity, forKey: Keys.highlightOpacity) }
+    }
+    /// 一段長定稿切成多句時一句一句出現（CaptionController 直接讀 UserDefaults 的這個鍵）。
+    var revealOneByOne: Bool {
+        didSet { UserDefaults.standard.set(revealOneByOne, forKey: Keys.revealOneByOne) }
+    }
+    static let defaultHighlightOpacity = 0.28
+
     /// 游標離開時的字幕背景與文字不透明度。
     var fadedBackgroundOpacity: Double {
         didSet { UserDefaults.standard.set(fadedBackgroundOpacity, forKey: Keys.fadedBackground) }
@@ -1363,6 +1376,9 @@ final class OverlayState {
         static let fontSize = "captionFontSize"
         static let fadedBackground = "fadedBackgroundOpacity"
         static let fadedText = "fadedTextOpacity"
+        static let highlight = "highlightLatest"
+        static let highlightOpacity = "highlightOpacity"
+        static let revealOneByOne = CaptionController.revealOneByOneKey
         /// v0.1.45–0.1.47 的舊格式（只有「連按兩下哪個修飾鍵」的字串），讀進來轉換。
         static let toggleShortcut = "toggleShortcut"
         static let toggleShortcutV2 = "toggleShortcutV2"
@@ -1385,6 +1401,10 @@ final class OverlayState {
             ?? Self.defaultFadedBackgroundOpacity
         fadedTextOpacity = defaults.object(forKey: Keys.fadedText) as? Double
             ?? Self.defaultFadedTextOpacity
+        highlightLatest = defaults.object(forKey: Keys.highlight) as? Bool ?? true
+        highlightOpacity = defaults.object(forKey: Keys.highlightOpacity) as? Double
+            ?? Self.defaultHighlightOpacity
+        revealOneByOne = defaults.object(forKey: Keys.revealOneByOne) as? Bool ?? true
         toggleShortcut = defaults.data(forKey: Keys.toggleShortcutV2)
             .flatMap { try? JSONDecoder().decode(ToggleShortcut.self, from: $0) }
             ?? defaults.string(forKey: Keys.toggleShortcut).flatMap(ToggleShortcut.migrate)
@@ -1429,6 +1449,9 @@ final class OverlayState {
             fadedBackgroundOpacity = fresh.fadedBackgroundOpacity
         }
         if fadedTextOpacity != fresh.fadedTextOpacity { fadedTextOpacity = fresh.fadedTextOpacity }
+        if highlightLatest != fresh.highlightLatest { highlightLatest = fresh.highlightLatest }
+        if highlightOpacity != fresh.highlightOpacity { highlightOpacity = fresh.highlightOpacity }
+        if revealOneByOne != fresh.revealOneByOne { revealOneByOne = fresh.revealOneByOne }
         if toggleShortcut != fresh.toggleShortcut { toggleShortcut = fresh.toggleShortcut }
         if settingsShortcut != fresh.settingsShortcut { settingsShortcut = fresh.settingsShortcut }
         if pinnedOnTop != fresh.pinnedOnTop { pinnedOnTop = fresh.pinnedOnTop }
@@ -1441,6 +1464,8 @@ final class OverlayState {
         fontSize = Self.defaultFontSize
         fadedBackgroundOpacity = Self.defaultFadedBackgroundOpacity
         fadedTextOpacity = Self.defaultFadedTextOpacity
+        highlightLatest = true
+        highlightOpacity = Self.defaultHighlightOpacity
     }
 }
 

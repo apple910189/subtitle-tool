@@ -291,6 +291,7 @@ final class CaptionController {
         await translation?.shutdown()
         translation = nil
         pendingTranslationConfiguration = nil
+        revealPending()
         volatileText = ""
         if resetState { state = .idle }
     }
@@ -327,27 +328,88 @@ final class CaptionController {
             if let last = segments.last { volatileText = last.text }
             return
         }
-        latestLineIDs = Set(finals.map { handleFinal($0, clock: clock) })
+        volatileText = ""
+        let newLines = finals.map { handleFinal($0, clock: clock) }
+        if UserDefaults.standard.object(forKey: Self.revealOneByOneKey) as? Bool ?? true {
+            pendingLines += newLines
+            startRevealLoop()
+        } else {
+            revealPending()
+            appendToPanel(newLines)
+            latestLineIDs = Set(newLines.map(\.id))
+        }
     }
 
-    /// 回傳新句子的 id。
-    private func handleFinal(_ segment: TranscriptionEngine.Segment, clock: SessionClock?) -> UUID {
-
-        volatileText = ""
+    /// 逐字稿、錄音字幕、翻譯都立刻處理；面板要不要馬上顯示由呼叫端決定。
+    private func handleFinal(_ segment: TranscriptionEngine.Segment, clock: SessionClock?) -> Line {
         let line = Line(original: segment.text)
         log.info("定稿第 \(records.count + 1) 句（\(segment.text.count) 字）")
 
-        lines.append(line)
-        if lines.count > historyLimit {
-            lines.removeFirst(lines.count - historyLimit)
-        }
         records.append(Record(id: line.id, at: line.at, original: line.original))
         transcriptDirty = true
         addCue(for: line, segment: segment, clock: clock)
 
         // 只翻定稿的句子。暫定內容每秒變好幾次，翻了也只是閃爍。
         translation?.enqueue(id: line.id, text: segment.text)
-        return line.id
+        return line
+    }
+
+    // MARK: - 逐句出現
+
+    nonisolated static let revealOneByOneKey = "revealOneByOne"
+    /// 已定稿、還沒放上面板的句子。
+    private var pendingLines: [Line] = []
+    private var revealTask: Task<Void, Never>?
+    /// 上一句放上面板的時間，用來排下一句的間隔。
+    private var lastRevealAt = Date.distantPast
+
+    /// 一句接一句放上面板。
+    ///
+    /// 為什麼：講者一路不停時，一段定稿會切成好幾句同時到，一次全跳出來分不清新舊。
+    /// 第一句不用等（跟原本一樣，原文先出、譯文隨後補上，延遲不變）；後面的句子
+    /// 每句至少隔 `revealInterval`，而且等它的譯文到了才出現，原文譯文一起跳。
+    /// 積太多句（跟不上講者）時縮短間隔，免得字幕越拖越晚。
+    private func startRevealLoop() {
+        guard revealTask == nil else { return }
+        revealTask = Task { [weak self] in
+            while let self, !Task.isCancelled, let next = self.pendingLines.first {
+                let backlog = self.pendingLines.count
+                let interval: TimeInterval = backlog >= 4 ? 0.5 : backlog >= 3 ? 0.9 : 1.5
+                let wait = interval - Date().timeIntervalSince(self.lastRevealAt)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                // 排在後面的句子才等譯文，最多 3 秒（翻譯卡住時原文還是要出來）；
+                // 不用排隊的那句照舊立刻出現，平常的延遲不變。
+                let deadline = Date().addingTimeInterval(3)
+                while wait > 0, self.translationActive, self.translation != nil,
+                      self.pendingLines.first?.id == next.id,
+                      self.pendingLines.first?.translated == nil, Date() < deadline {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                guard !Task.isCancelled, let first = self.pendingLines.first else { break }
+                self.pendingLines.removeFirst()
+                self.appendToPanel([first])
+                self.latestLineIDs = [first.id]
+                self.lastRevealAt = Date()
+            }
+            self?.revealTask = nil
+        }
+    }
+
+    /// 剩下的一次放上面板。停止字幕、或使用者關掉逐句出現時用，句子不能卡在佇列裡。
+    private func revealPending() {
+        revealTask?.cancel()
+        revealTask = nil
+        guard !pendingLines.isEmpty else { return }
+        appendToPanel(pendingLines)
+        latestLineIDs = Set(pendingLines.map(\.id))
+        pendingLines.removeAll()
+    }
+
+    private func appendToPanel(_ newLines: [Line]) {
+        lines += newLines
+        if lines.count > historyLimit {
+            lines.removeFirst(lines.count - historyLimit)
+        }
     }
 
     private func fill(id: UUID, translated: String) {
@@ -365,6 +427,10 @@ final class CaptionController {
             subtitlesDirty = true
             // 停止後才到的譯文：flush 迴圈已經停了，直接寫。
             if flushTask == nil { flushSubtitles() }
+        }
+        if let index = pendingLines.firstIndex(where: { $0.id == id }) {
+            pendingLines[index].translated = translated
+            return
         }
         guard let index = lines.firstIndex(where: { $0.id == id }) else {
             // 原句已經超出歷史上限被丟掉了，但逐字稿還是收得到。

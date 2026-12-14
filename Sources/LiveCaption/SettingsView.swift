@@ -24,6 +24,17 @@ struct SettingsView: View {
                 }
             }
 
+            section("新句子") {
+                Toggle("最新一句加高光", isOn: $overlay.highlightLatest)
+                    .toggleStyle(.checkbox)
+                slider("亮度", value: $overlay.highlightOpacity, range: 0.05...0.6)
+                    .disabled(!overlay.highlightLatest)
+                    .opacity(overlay.highlightLatest ? 1 : 0.4)
+                Toggle("長句切開後一句一句出現", isOn: $overlay.revealOneByOne)
+                    .toggleStyle(.checkbox)
+                note("講者一路不停時，一段話會切成好幾句；打開後每句間隔約一秒半出現，並等到譯文好了才出現，不會一次跳一堆。")
+            }
+
             section("控制列") {
                 // 下限 0.3：再低就找不到按鈕在哪了。
                 slider("不透明度", value: $overlay.controlOpacity, range: 0.3...1)
