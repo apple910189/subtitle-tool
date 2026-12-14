@@ -138,6 +138,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// 從 Dock、⌘Q 等任何路徑結束時，錄音中的 m4a 都要先正常關檔，否則檔案打不開。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard controller.isRecording else { return .terminateNow }
+        Task {
+            await controller.stopRecording()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     // MARK: - 字幕視窗
 
     private func makeOverlayPanel(height: CGFloat, keyable: Bool = false, allSpaces: Bool = false) -> NSPanel {
@@ -1129,11 +1139,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         describePanel("之後")
     }
 
-    /// 開這一輪的逐字稿所在資料夾，並選取當前這一份。
+    /// 開這一輪的逐字稿所在資料夾，並選取當前這一份（有錄音時連同錄音一起選）。
     private func revealTranscripts() {
-        if let url = controller.transcriptURL,
-           FileManager.default.fileExists(atPath: url.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+        let urls = [controller.transcriptURL, controller.recordingURL]
+            .compactMap { $0 }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !urls.isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
         } else {
             let folder = TranscriptWriter.folder
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1190,6 +1202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func quit() {
         Task {
+            await controller.stopRecording()
             await controller.stop()
             NSApp.terminate(nil)
         }

@@ -134,6 +134,25 @@ final class CaptionController {
     private var capture: SystemAudioCapture?
     private var transcription: TranscriptionEngine?
     private var translation: TranslationEngine?
+    /// 這一輪辨識的音訊起點，換算字幕在錄音裡的時間用。
+    private var sessionClock: SessionClock?
+
+    // MARK: - 錄音
+
+    /// 錄音跟辨識各自擷取：切換語言、翻譯時辨識會重開，錄音不受影響、不中斷。
+    private var recorder: AudioRecorder?
+    private var subtitleWriter: SubtitleWriter?
+    /// 這次錄音的字幕。翻譯開關中途切換，後面的句子就跟著變成只有原文或雙語。
+    private var cues: [SubtitleCue] = []
+    private var subtitlesDirty = false
+    /// 開始、停止錄音要等擷取啟停，期間再按按鈕不理會。
+    private var recordingBusy = false
+    /// 控制列顯示錄了多久用。
+    private(set) var recordingStartedAt: Date?
+    /// 最近一次錄音的檔案，打開資料夾時選它。
+    private(set) var recordingURL: URL?
+
+    var isRecording: Bool { recordingStartedAt != nil }
 
     // MARK: - 設定
 
@@ -259,16 +278,23 @@ final class CaptionController {
 
             // 4. 開辨識串流
             state = .preparing("正在啟動辨識…")
+            // clock 在下面建擷取時才有；先用 box 讓 closure 拿得到這一輪自己的那個，
+            // 內部重開後舊一輪晚到的結果也不會套到新一輪的起點。
+            let clockBox = ClockBox()
             try await transcription.start { [weak self] segment in
                 Task { @MainActor [weak self] in
-                    self?.handle(segment)
+                    self?.handle(segment, clock: clockBox.clock)
                 }
             }
 
             // 5. 開音訊擷取，格式對齊辨識器要的
             state = .preparing("正在擷取系統音訊…")
             let capture = SystemAudioCapture(targetFormat: format)
+            let clock = SessionClock()
+            sessionClock = clock
+            clockBox.clock = clock
             capture.onBuffer = { buffer in
+                clock.mark(bufferDuration: Double(buffer.frameLength) / buffer.format.sampleRate)
                 transcription.feed(buffer)
             }
             capture.onStop = { [weak self] error in
@@ -328,6 +354,8 @@ final class CaptionController {
         case .running, .preparing:
             await stop()
             newTranscriptPending = true
+            // 停止字幕就是這段結束了，錄音一起收，免得錄下一段沒有字幕的聲音。
+            await stopRecording()
         case .idle, .failed:
             state = .idle
             await start()
@@ -336,7 +364,7 @@ final class CaptionController {
 
     // MARK: - 結果處理
 
-    private func handle(_ segment: TranscriptionEngine.Segment) {
+    private func handle(_ segment: TranscriptionEngine.Segment, clock: SessionClock?) {
         guard segment.isFinal else {
             volatileText = segment.text
             return
@@ -358,6 +386,7 @@ final class CaptionController {
                               pauseBefore: pause, speechEnd: segment.speechEnd))
         transcriptDirty = true
         scheduleParagraphing()
+        addCue(for: line, segment: segment, clock: clock)
 
         // 只翻定稿的句子。暫定內容每秒變好幾次，翻了也只是閃爍。
         translation?.enqueue(id: line.id, text: segment.text)
@@ -367,6 +396,12 @@ final class CaptionController {
         if let index = records.firstIndex(where: { $0.id == id }) {
             records[index].translated = translated
             transcriptDirty = true
+        }
+        if let index = cues.firstIndex(where: { $0.id == id }) {
+            cues[index].translated = translated
+            subtitlesDirty = true
+            // 停止後才到的譯文：flush 迴圈已經停了，直接寫。
+            if flushTask == nil { flushSubtitles() }
         }
         guard let index = lines.firstIndex(where: { $0.id == id }) else {
             // 原句已經超出歷史上限被丟掉了，但逐字稿還是收得到。
@@ -401,6 +436,7 @@ final class CaptionController {
     }
 
     private func flush() {
+        flushSubtitles()
         guard transcriptDirty, let writer else { return }
         transcriptDirty = false
         writer.save(paragraphs())
@@ -500,6 +536,96 @@ final class CaptionController {
         }
     }
 
+    // MARK: - 錄音
+
+    /// 控制列的錄音鈕。開始錄音時字幕還沒開就一起開；停止錄音只收錄音，字幕照跑。
+    func toggleRecording() async {
+        guard !recordingBusy else { return }
+        if isRecording {
+            await stopRecording()
+        } else {
+            await startRecording()
+        }
+    }
+
+    private func startRecording() async {
+        recordingBusy = true
+        defer { recordingBusy = false }
+
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
+        let folder = TranscriptWriter.folder
+        let url = folder.appending(path: "錄音-\(stamp.string(from: Date())).m4a")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let recorder = try AudioRecorder(url: url)
+            recorder.onStop = { [weak self] error in
+                Task { @MainActor [weak self] in
+                    self?.log.error("錄音擷取中止：\(error.localizedDescription)")
+                    await self?.stopRecording()
+                }
+            }
+            // 先開錄音再開字幕：字幕一開始抓到的話也在錄音範圍內。
+            try await recorder.start()
+            self.recorder = recorder
+            subtitleWriter = SubtitleWriter(audioURL: url)
+            cues = []
+            subtitlesDirty = true
+            recordingURL = url
+            recordingStartedAt = Date()
+        } catch {
+            log.error("開始錄音失敗：\(error.localizedDescription)")
+            state = .failed("無法錄音：\(error.localizedDescription)")
+            return
+        }
+
+        switch state {
+        case .idle, .failed:
+            state = .idle
+            await start()
+            if case .failed = state { await stopRecording() }
+        case .running, .preparing:
+            break
+        }
+    }
+
+    func stopRecording() async {
+        guard let recorder else { return }
+        self.recorder = nil
+        recordingStartedAt = nil
+        await recorder.stop()
+        subtitlesDirty = true
+        flushSubtitles()
+        log.info("錄音已存：\(recorder.audioURL.lastPathComponent)，字幕 \(cues.count) 句")
+    }
+
+    /// 定稿的句子換算成錄音裡的時間。沒在錄音、或這句在按下錄音之前就講完了，都不收。
+    private func addCue(for line: Line, segment: TranscriptionEngine.Segment, clock: SessionClock?) {
+        guard let recorder, let recordOrigin = recorder.originDate else { return }
+        let start: TimeInterval
+        let end: TimeInterval
+        if let sessionOrigin = clock?.origin,
+           let speechStart = segment.speechStart, let speechEnd = segment.speechEnd {
+            let offset = sessionOrigin.timeIntervalSince(recordOrigin)
+            start = offset + speechStart
+            end = offset + speechEnd
+        } else {
+            // 沒有逐字時間時退而求其次：定稿當下往前推兩秒。
+            end = Date().timeIntervalSince(recordOrigin)
+            start = end - 2
+        }
+        guard end > 0 else { return }
+        cues.append(SubtitleCue(id: line.id, start: max(0, start), end: end,
+                                original: line.original, translated: nil))
+        subtitlesDirty = true
+    }
+
+    private func flushSubtitles() {
+        guard subtitlesDirty, let subtitleWriter else { return }
+        subtitlesDirty = false
+        subtitleWriter.save(cues)
+    }
+
     // MARK: - 複製
 
     /// 面板上的全部歷史，純文字（跨越語言切換）。
@@ -522,4 +648,10 @@ final class CaptionController {
         }
         .joined(separator: "\n\n")
     }
+}
+
+
+/// 辨識結果的 closure 比擷取早建立，用它把這一輪的 SessionClock 晚一步交進去。
+private final class ClockBox: @unchecked Sendable {
+    var clock: SessionClock?
 }

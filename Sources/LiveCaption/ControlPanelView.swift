@@ -52,6 +52,7 @@ struct ControlPanelView: View {
                 let next = !controller.translationEnabled
                 Task { await controller.setTranslationEnabled(next) }
             }
+            recordButton
 
             divider
 
@@ -140,6 +141,36 @@ struct ControlPanelView: View {
                       help: "目前聽\(current.title)，按一下改聽\(next.title)（字幕紀錄會保留）") {
             Task { await controller.setSource(next) }
         }
+    }
+
+    /// 錄音：存成 m4a 加同名的 .srt / .vtt。錄音中變紅並顯示已錄時間，
+    /// 一眼看得出還在錄，免得忘了關、錄了一整晚。
+    private var recordButton: some View {
+        let recording = controller.isRecording
+        return button(content: HStack(spacing: 3) {
+                          Image(systemName: recording ? "stop.circle.fill" : "record.circle")
+                              .font(.system(size: 12, weight: .semibold))
+                              .foregroundStyle(recording ? Color.red : .white)
+                          if let startedAt = controller.recordingStartedAt {
+                              TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                                  Text(Self.elapsed(since: startedAt, now: context.date))
+                                      .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                              }
+                          }
+                      },
+                      help: recording
+                          ? "停止錄音（字幕繼續；錄音與字幕檔存在逐字稿資料夾）"
+                          : "開始錄音＋字幕（存成 m4a 與同名 srt/vtt，切換翻譯不會中斷錄音）",
+                      isOn: false, enabled: true) {
+            Task { await controller.toggleRecording() }
+        }
+    }
+
+    private static func elapsed(since start: Date, now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(start)))
+        return seconds >= 3600
+            ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            : String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 
     private var divider: some View {
