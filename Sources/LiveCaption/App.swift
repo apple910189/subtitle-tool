@@ -1353,10 +1353,6 @@ final class OverlayState {
     var highlightOpacity: Double {
         didSet { UserDefaults.standard.set(highlightOpacity, forKey: Keys.highlightOpacity) }
     }
-    /// 一段長定稿切成多句時一句一句出現（CaptionController 直接讀 UserDefaults 的這個鍵）。
-    var revealOneByOne: Bool {
-        didSet { UserDefaults.standard.set(revealOneByOne, forKey: Keys.revealOneByOne) }
-    }
     static let defaultHighlightOpacity = 0.28
 
     /// 游標離開時的字幕背景與文字不透明度。
@@ -1378,7 +1374,6 @@ final class OverlayState {
         static let fadedText = "fadedTextOpacity"
         static let highlight = "highlightLatest"
         static let highlightOpacity = "highlightOpacity"
-        static let revealOneByOne = CaptionController.revealOneByOneKey
         /// v0.1.45–0.1.47 的舊格式（只有「連按兩下哪個修飾鍵」的字串），讀進來轉換。
         static let toggleShortcut = "toggleShortcut"
         static let toggleShortcutV2 = "toggleShortcutV2"
@@ -1404,7 +1399,6 @@ final class OverlayState {
         highlightLatest = defaults.object(forKey: Keys.highlight) as? Bool ?? true
         highlightOpacity = defaults.object(forKey: Keys.highlightOpacity) as? Double
             ?? Self.defaultHighlightOpacity
-        revealOneByOne = defaults.object(forKey: Keys.revealOneByOne) as? Bool ?? true
         toggleShortcut = defaults.data(forKey: Keys.toggleShortcutV2)
             .flatMap { try? JSONDecoder().decode(ToggleShortcut.self, from: $0) }
             ?? defaults.string(forKey: Keys.toggleShortcut).flatMap(ToggleShortcut.migrate)
@@ -1451,7 +1445,6 @@ final class OverlayState {
         if fadedTextOpacity != fresh.fadedTextOpacity { fadedTextOpacity = fresh.fadedTextOpacity }
         if highlightLatest != fresh.highlightLatest { highlightLatest = fresh.highlightLatest }
         if highlightOpacity != fresh.highlightOpacity { highlightOpacity = fresh.highlightOpacity }
-        if revealOneByOne != fresh.revealOneByOne { revealOneByOne = fresh.revealOneByOne }
         if toggleShortcut != fresh.toggleShortcut { toggleShortcut = fresh.toggleShortcut }
         if settingsShortcut != fresh.settingsShortcut { settingsShortcut = fresh.settingsShortcut }
         if pinnedOnTop != fresh.pinnedOnTop { pinnedOnTop = fresh.pinnedOnTop }

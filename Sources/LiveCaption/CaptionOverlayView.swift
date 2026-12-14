@@ -64,7 +64,7 @@ struct CaptionOverlayView: View {
                     CaptionRow(original: line.original, translated: line.translated,
                                dimmed: false,
                                highlighted: overlay.highlightLatest
-                                   && controller.latestLineIDs.contains(line.id),
+                                   && controller.latestLineID == line.id,
                                overlay: overlay,
                                historyText: controller.historyText,
                                transcriptText: controller.fullTranscriptText)
@@ -79,7 +79,7 @@ struct CaptionOverlayView: View {
             // 每句自己帶 6 點左右內距（放高光底色），外圍內距相應縮小，字的位置跟原本差不多。
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .animation(.easeOut(duration: 0.3), value: controller.latestLineIDs)
+            .animation(.easeOut(duration: 0.3), value: controller.latestLineID)
             // 內容不滿一頁時貼底，跟原本「新字幕在底部」的習慣一致。
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottomLeading)
             // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。

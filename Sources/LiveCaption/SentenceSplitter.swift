@@ -39,6 +39,21 @@ enum SentenceSplitter {
             .filter { !$0.isEmpty }
     }
 
+    /// 把切開的句子（或各句譯文）接回一段：兩邊都是中文時直接接，其他情況補一個空白。
+    static func join(_ parts: [String]) -> String {
+        var text = ""
+        for raw in parts {
+            let part = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !part.isEmpty else { continue }
+            if let last = text.unicodeScalars.last, let first = part.unicodeScalars.first,
+               !(isCJK(last) && isCJK(first)) {
+                text += " "
+            }
+            text += part
+        }
+        return text
+    }
+
     // MARK: - 內部
 
     private static func split(_ chars: [Character], from start: Int, to end: Int,
