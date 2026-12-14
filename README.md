@@ -83,29 +83,25 @@ App 只待在**選單列**（`captions.bubble` 圖示），不佔 Dock，也不�
 ### 逐字稿
 
 每次開始字幕都會在 `~/Documents/LiveCaption/` 建一份
-`逐字稿-日期-時間.txt`，記下整場的原文與譯文。不含時間碼，辨識片段會接成
-連續文字，再依內容分段（有譯文時，原文段落後面緊接該段譯文）：
+`逐字稿-日期-時間.txt`，記下整場的原文與譯文。不含時間碼，分句跟字幕面板一樣，
+一句一段（有譯文時，原文下面緊接譯文）：
 
 ```
-Welcome back to the show. Today we're looking at ...
-歡迎回到節目中。今天我們要來看……
+Now, I've been repeatedly predicting a major banking crisis, particularly in 2028,
+現在，我一直在反覆預測一場重大的銀行危機，特別是在2028年，
 
-Now let's talk about the graphics card. ...
-接下來談談顯卡……
+but I think we, the psychic timing is notoriously difficult, as I've said, um,
+但我認為……
 ```
 
-分段方式：
+講者一路講不停時，辨識器的一段會長到好幾百字元。超過長度上限（英文 150 字元、中文 45 字）
+就切成短句，切點優先選句號，其次逗號等子句標點，再來是 but／because／但是／所以這類連接詞前面，
+都沒有才從最接近中間的空格切。
 
-- 有 Apple Intelligence 的 Mac：交給系統的裝置端語言模型判斷話題轉換的位置（離線）。
-  模型只回傳「從第幾個片段開始新段落」，不會改動原文。
-- 沒有的話：依講者停頓長度、句末標點和段落長度分段。
-- 最後一段要等後面的內容出來才確定，按停止時才會定案。
-- 「複製這一輪的全部字幕」也是同樣的分段格式。
-
-拿舊的逐字稿檢查分段結果（不用開字幕）：
+拿舊的逐字稿檢查切句結果（不用開字幕）：
 
 ```bash
-dist/LiveCaption.app/Contents/MacOS/LiveCaption --paragraph-test ~/Documents/LiveCaption/逐字稿-….txt
+dist/LiveCaption.app/Contents/MacOS/LiveCaption --split-test ~/Documents/LiveCaption/逐字稿-….txt
 ```
 
 畫面上只留最近三行，但檔案留全部。

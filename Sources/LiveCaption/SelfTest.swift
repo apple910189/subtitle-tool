@@ -1,5 +1,4 @@
 import AVFoundation
-import FoundationModels
 import Foundation
 import Speech
 import Translation
@@ -172,27 +171,23 @@ enum SelfTest {
         }
     }
 
-    /// `LiveCaption --paragraph-test <逐字稿>`：拿一份逐字稿（舊的帶時間碼格式，
-    /// 一行一個片段）跑分段，印出結果。調分段規則或提示詞時不用真的開字幕聽一輪。
-    static func paragraphs(transcriptPath: String) async -> Int32 {
+    /// `LiveCaption --split-test <逐字稿>`：把逐字稿每一段原文丟進 `SentenceSplitter`，
+    /// 印出切成字幕句的結果。調切句規則時不用真的開字幕聽一輪。
+    static func splitSentences(transcriptPath: String) -> Int32 {
         guard let text = try? String(contentsOfFile: transcriptPath, encoding: .utf8) else {
             print("✗ 讀不到逐字稿：\(transcriptPath)")
             return 1
         }
-        // 只取「[時:分:秒] 原文」那幾行；譯文行和檔頭跳過。
-        // 舊格式沒有停頓資訊，分段只能靠標點和長度。
-        let fragments = text.split(separator: "\n").compactMap { line -> Paragrapher.Fragment? in
-            guard line.hasPrefix("["), let close = line.firstIndex(of: "]") else { return nil }
-            return Paragrapher.Fragment(text: String(line[line.index(after: close)...]))
+        // 逐字稿一段是「原文一行（＋譯文一行）」，段落之間空一行；只取每段第一行，跳過 # 檔頭。
+        let originals = text.components(separatedBy: "\n\n").compactMap { block -> String? in
+            let first = block.split(separator: "\n").first.map(String.init) ?? ""
+            return first.isEmpty || first.hasPrefix("#") ? nil : first
         }
-        print("片段數：\(fragments.count)")
-        print("裝置端模型：\(SystemLanguageModel.default.availability)")
-        let breaks = await Paragrapher().breaks(in: fragments)
-        let starts = [0] + breaks
-        let ends = Array(breaks) + [fragments.count]
-        for (start, end) in zip(starts, ends) {
+        for original in originals {
+            let pieces = SentenceSplitter.pieces(of: original)
             print("")
-            print(TranscriptText.join(fragments[start..<end].map(\.text)))
+            print("[\(original.count) 字元 → \(pieces.count) 句]")
+            for piece in pieces { print("  \(piece)") }
         }
         return 0
     }

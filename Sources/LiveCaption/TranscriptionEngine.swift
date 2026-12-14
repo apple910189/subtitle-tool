@@ -16,7 +16,7 @@ actor TranscriptionEngine {
     struct Segment: Sendable {
         let text: String
         let isFinal: Bool
-        /// 第一個字開始、最後一個字結束的音訊時間（秒）。逐字稿分段用來算停頓長度。
+        /// 第一個字開始、最後一個字結束的音訊時間（秒）。錄音字幕用來對時間。
         /// 不用整句的 range：它會把句尾的靜音也算進去，2.5 秒的停頓量出來只剩 0.5 秒。
         var speechStart: TimeInterval?
         var speechEnd: TimeInterval?
@@ -71,8 +71,10 @@ actor TranscriptionEngine {
 
     // MARK: - 串流
 
-    /// 開始辨識。`onSegment` 會在 actor 外的 Task 裡被呼叫。
-    func start(onSegment: @escaping @Sendable (Segment) -> Void) async throws {
+    /// 開始辨識。`onSegments` 會在 actor 外的 Task 裡被呼叫。
+    /// 一次回報一個結果切出來的所有句子：分開回報的話，呼叫端各開一個 Task 跳回主執行緒，
+    /// 不保證照順序執行，句子可能前後顛倒。
+    func start(onSegments: @escaping @Sendable ([Segment]) -> Void) async throws {
         guard let transcriber else { throw EngineError.notPrepared }
 
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
@@ -91,11 +93,33 @@ actor TranscriptionEngine {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
                     guard !text.isEmpty else { continue }
-                    let ranges = result.text.runs.compactMap { result.text[$0.range].audioTimeRange }
-                    onSegment(Segment(text: text,
-                                      isFinal: result.isFinal,
-                                      speechStart: ranges.first?.start.seconds,
-                                      speechEnd: ranges.last?.end.seconds))
+                    // 每個 run 是一個詞（或字）與它的音訊時間；記下它在整段裡的字元位置，
+                    // 切成短句後每一句才能算回自己的起訖時間（錄音字幕要用）。
+                    var timed: [(range: Range<Int>, start: Double, end: Double)] = []
+                    var offset = 0
+                    for run in result.text.runs {
+                        let count = result.text[run.range].characters.count
+                        if let time = run.audioTimeRange {
+                            timed.append((offset..<offset + count, time.start.seconds, time.end.seconds))
+                        }
+                        offset += count
+                    }
+                    func segment(_ chars: Range<Int>, _ string: String) -> Segment {
+                        let inside = timed.filter { $0.range.overlaps(chars) }
+                        return Segment(text: string, isFinal: result.isFinal,
+                                       speechStart: inside.first?.start,
+                                       speechEnd: inside.last?.end)
+                    }
+
+                    // 暫定結果照原樣顯示；只有定稿才切成短句，面板與逐字稿都以切好的句子為單位。
+                    let cuts = result.isFinal ? SentenceSplitter.cuts(in: text) : []
+                    let chars = Array(text)
+                    let bounds = [0] + cuts + [chars.count]
+                    let segments = zip(bounds, bounds.dropFirst()).compactMap { from, to -> Segment? in
+                        let piece = String(chars[from..<to]).trimmingCharacters(in: .whitespaces)
+                        return piece.isEmpty ? nil : segment(from..<to, piece)
+                    }
+                    if !segments.isEmpty { onSegments(segments) }
                 }
             } catch {
                 log.error("辨識結果串流中止：\(error.localizedDescription)")
