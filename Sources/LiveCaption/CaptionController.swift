@@ -418,8 +418,8 @@ final class CaptionController {
         writer.save(paragraphs())
     }
 
-    /// 逐字稿跟字幕面板一樣一句一段：句子已經在辨識端依長度與語意切好，
-    /// 讀逐字稿時能對回字幕上看到的那一句，譯文也緊跟在自己的原文下面。
+    /// 逐字稿一句一段：句子已經在辨識端依長度與語意切好，
+    /// 長段落不會擠成一坨，譯文也緊跟在自己的原文下面。
     private func paragraphs() -> [TranscriptWriter.Paragraph] {
         records.enumerated().flatMap { index, record in
             let paragraph = TranscriptWriter.Paragraph(original: record.original,

@@ -111,7 +111,7 @@ actor TranscriptionEngine {
                                        speechEnd: inside.last?.end)
                     }
 
-                    // 暫定結果照原樣顯示；只有定稿才切成短句，面板與逐字稿都以切好的句子為單位。
+                    // 暫定結果照原樣顯示；只有定稿才切成短句，逐字稿、錄音字幕、翻譯都以切好的句子為單位（面板再接回整段顯示）。
                     let cuts = result.isFinal ? SentenceSplitter.cuts(in: text) : []
                     let chars = Array(text)
                     let bounds = [0] + cuts + [chars.count]
