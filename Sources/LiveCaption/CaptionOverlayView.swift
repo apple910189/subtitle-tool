@@ -84,19 +84,16 @@ struct CaptionOverlayView: View {
             LazyVStack(alignment: .leading, spacing: rowSpacing) {
                 if overlay.bubbleMode {
                     bubbleRows
+                    if showsVolatileBubble { volatileBubble }
                 } else {
                     lineRows
-                }
-                if !controller.volatileText.isEmpty {
-                    CaptionRow(original: controller.volatileText, translated: nil,
-                               dimmed: true,
-                               // 泡泡模式沒有面板底色，還在變的那句也給一層淡淡的泡泡，字才讀得到。
-                               background: overlay.bubbleMode
-                                   ? .bubble(overlay.bubbleOpacity * 0.25) : .none,
-                               shadowed: overlay.bubbleMode,
-                               overlay: overlay,
-                               historyText: controller.historyText,
-                               transcriptText: controller.fullTranscriptText)
+                    if !controller.volatileText.isEmpty {
+                        CaptionRow(original: controller.volatileText, translated: nil,
+                                   dimmed: true, background: .none, shadowed: false,
+                                   overlay: overlay,
+                                   historyText: controller.historyText,
+                                   transcriptText: controller.fullTranscriptText)
+                    }
                 }
             }
             // 每句自己帶 6 點左右內距（放高光底色），外圍內距相應縮小，字的位置跟原本差不多。
@@ -176,9 +173,12 @@ struct CaptionOverlayView: View {
     private var bubbleRows: some View {
         let lines = controller.lines
         let count = max(1, Int(overlay.bubbleCount))
+        // 辨識中的泡泡在的時候它是第一個（最亮），定稿的段落從第二個開始減半。
+        let shift = showsVolatileBubble ? 1 : 0
         return ForEach(Array(lines.enumerated()), id: \.element.id) { index, bubble in
-            let age = lines.count - 1 - index
-            let recent = age < count
+            let rank = lines.count - 1 - index
+            let recent = rank < count
+            let age = rank + shift
             CaptionRow(original: bubble.original, translated: bubble.translated,
                        dimmed: false,
                        // 歷史泡泡用固定的淡底色：往上捲時要讀得到，又不能比最新幾段搶眼。
@@ -195,11 +195,36 @@ struct CaptionOverlayView: View {
         }
     }
 
+    /// 泡泡模式下字幕在跑時，辨識中的那句固定佔最底下一個泡泡，沒內容也不消失：
+    /// 原本有內容才出現，一句講完消失、下一句開頭又出現，上面的泡泡跟著一直上下跳，很難讀（使用者回報）。
+    private var showsVolatileBubble: Bool {
+        controller.isRunning || !controller.volatileText.isEmpty
+    }
+
+    /// 辨識中那句的文字。空的時候放一個空白撐出一行高；還沒有任何字幕時順便提示正在聽。
+    private var volatileBubbleText: String {
+        if !controller.volatileText.isEmpty { return controller.volatileText }
+        return controller.lines.isEmpty ? "正在聆聽系統音訊…" : " "
+    }
+
+    /// 第一個泡泡：辨識中的那句，最亮。沒內容時底色調淡（高度不變），不會留一條空的亮紫色。
+    private var volatileBubble: some View {
+        CaptionRow(original: volatileBubbleText, translated: nil,
+                   dimmed: true,
+                   background: .bubble(controller.volatileText.isEmpty
+                       ? overlay.bubbleOpacity * 0.25 : overlay.bubbleOpacity),
+                   shadowed: true,
+                   overlay: overlay,
+                   historyText: controller.historyText,
+                   transcriptText: controller.fullTranscriptText)
+    }
+
     /// 最新幾段（含暫定那句）的隱藏副本，只拿來量高度。版面跟捲動區裡一樣（同樣的列、列距、內距），
     /// fixedSize 讓它取自己需要的高度，不受視窗高度影響。
     private var bubbleMeasure: some View {
         let recent = Array(controller.lines.suffix(max(1, Int(overlay.bubbleCount))))
-        let hasVolatile = !controller.volatileText.isEmpty
+        let hasVolatile = showsVolatileBubble
+        let volatileText = volatileBubbleText
         return VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(recent) { line in
                 CaptionRow(original: line.original, translated: line.translated,
@@ -207,7 +232,7 @@ struct CaptionOverlayView: View {
                            overlay: overlay, historyText: { "" }, transcriptText: { "" })
             }
             if hasVolatile {
-                CaptionRow(original: controller.volatileText, translated: nil,
+                CaptionRow(original: volatileText, translated: nil,
                            dimmed: true, background: .bubble(0), shadowed: true,
                            overlay: overlay, historyText: { "" }, transcriptText: { "" })
             }
@@ -311,7 +336,8 @@ struct CaptionOverlayView: View {
             label("尚未開始 — 按下方控制列的 ▶", systemImage: "waveform",
                   tint: .white.opacity(0.7))
         case .running:
-            if controller.lines.isEmpty && controller.volatileText.isEmpty {
+            // 泡泡模式的提示寫在辨識中的泡泡裡，這裡不重複，第一句出現時狀態列也不會突然消失。
+            if !overlay.bubbleMode && controller.lines.isEmpty && controller.volatileText.isEmpty {
                 label("正在聆聽系統音訊…", systemImage: "waveform", tint: Theme.lavender.opacity(0.85))
             }
         }
