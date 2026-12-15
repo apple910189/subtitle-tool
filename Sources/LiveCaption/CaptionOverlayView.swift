@@ -45,6 +45,12 @@ struct CaptionOverlayView: View {
                     reportBubbleLayout()
                 }
         }
+        // 泡泡模式量「最新幾段」要多高。放在捲動區外、用隱藏的副本量：
+        // v0.1.78 在 LazyVStack 裡逐列量，視窗一改高度可見的列就變、量到的總和跟著變，
+        // 視窗再改高度……主執行緒卡在這個循環裡（游標轉圈、翻譯也停了）。副本的高度只跟寬度和內容有關。
+        .background(alignment: .top) {
+            if overlay.bubbleMode { bubbleMeasure }
+        }
         // 紫白主題（Theme）：夜空深紫底，邊框一道淡淡的薰衣草光，跟著背景透明度一起變淡。
         // 泡泡模式平常不畫面板底框，往上捲看歷史時才暫時出現（見 panelBackgroundOpacity）。
         .background(Theme.panelGradient.opacity(panelBackgroundOpacity),
@@ -91,7 +97,6 @@ struct CaptionOverlayView: View {
                                overlay: overlay,
                                historyText: controller.historyText,
                                transcriptText: controller.fullTranscriptText)
-                        .background { bubbleHeightReader(counted: overlay.bubbleMode) }
                 }
             }
             // 每句自己帶 6 點左右內距（放高光底色），外圍內距相應縮小，字的位置跟原本差不多。
@@ -103,14 +108,6 @@ struct CaptionOverlayView: View {
             // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。
             // 必須放在捲動內容裡：放在 ScrollView 後面的話，點擊會被 NSScrollView 先接走。
             .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
-        }
-        .onPreferenceChange(BubbleHeightKey.self) { rows in
-            // 使用者往上捲時最新幾段可能捲出畫面、LazyVStack 不再量它們，總和會變小；
-            // 這時不更新，免得看歷史看到一半面板縮回去。
-            guard followLatest else { return }
-            bubbleRowsHeight = rows.isEmpty
-                ? 0 : rows.reduce(0, +) + rowSpacing * CGFloat(rows.count - 1) + 16
-            reportBubbleLayout()
         }
         .onChange(of: overlay.bubbleMode) { reportBubbleLayout() }
         .onChange(of: followLatest) { reportBubbleLayout() }
@@ -194,15 +191,35 @@ struct CaptionOverlayView: View {
                 .opacity(recent || !followLatest ? 1 : 0)
                 // 淡出的泡泡不擋滑鼠：它看不見，選字、右鍵不該點到它。
                 .allowsHitTesting(recent || !followLatest)
-                .background { bubbleHeightReader(counted: recent) }
         }
     }
 
-    /// 量一列的高度回報給 `BubbleHeightKey`；不算在「最新幾段」裡的列回報 0。
-    private func bubbleHeightReader(counted: Bool) -> some View {
-        GeometryReader { geometry in
-            Color.clear.preference(key: BubbleHeightKey.self,
-                                   value: counted ? [geometry.size.height] : [])
+    /// 最新幾段（含暫定那句）的隱藏副本，只拿來量高度。版面跟捲動區裡一樣（同樣的列、列距、內距），
+    /// fixedSize 讓它取自己需要的高度，不受視窗高度影響。
+    private var bubbleMeasure: some View {
+        let recent = Array(controller.lines.suffix(max(1, Int(overlay.bubbleCount))))
+        let hasVolatile = !controller.volatileText.isEmpty
+        return VStack(alignment: .leading, spacing: rowSpacing) {
+            ForEach(recent) { line in
+                CaptionRow(original: line.original, translated: line.translated,
+                           dimmed: false, background: .bubble(0), shadowed: true,
+                           overlay: overlay, historyText: { "" }, transcriptText: { "" })
+            }
+            if hasVolatile {
+                CaptionRow(original: controller.volatileText, translated: nil,
+                           dimmed: true, background: .bubble(0), shadowed: true,
+                           overlay: overlay, historyText: { "" }, transcriptText: { "" })
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .fixedSize(horizontal: false, vertical: true)
+        .hidden()
+        .allowsHitTesting(false)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            // 沒有任何泡泡時只剩內距，不算，視窗只留狀態列的高度。
+            bubbleRowsHeight = recent.isEmpty && !hasVolatile ? 0 : height
+            reportBubbleLayout()
         }
     }
 
@@ -323,14 +340,6 @@ struct CaptionPanelActions {
     var endResize: () -> Void
     /// 泡泡模式的視窗高度：最新幾段＋狀態列的高度（0＝不是泡泡模式），以及是否正在看歷史。
     var bubbleLayoutChanged: (CGFloat, Bool) -> Void
-}
-
-/// 收集「最新幾段」各列的高度。用陣列而不是直接加總，才知道有幾列、要補幾個列距。
-private struct BubbleHeightKey: PreferenceKey {
-    static let defaultValue: [CGFloat] = []
-    static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) {
-        value.append(contentsOf: nextValue())
-    }
 }
 
 /// 一列字幕的底色：一般模式最新一行是左側亮條＋淡紫底，泡泡模式每段都是圓角泡泡。

@@ -64,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bubbleHeight: CGFloat = 0
     /// 泡泡模式下使用者往上捲在看歷史：視窗暫時展開到使用者拉的高度。
     private var bubbleBrowsing = false
+    /// 已排了一次「下一輪再依泡泡高度重排」，同一輪裡的多次回報合併成一次。
+    private var bubbleRelayoutPending = false
     /// 控制面板的高度由 SwiftUI 內容回報（打開設定列會變高）。
     private var controlHeight: CGFloat = 36
     /// 開始拖曳時控制面板的位置；拖曳中的位移都相對於它。
@@ -484,9 +486,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard abs(rounded - bubbleHeight) > 1 || browsing != bubbleBrowsing else { return }
         bubbleHeight = rounded
         bubbleBrowsing = browsing
-        // 正在拉邊框時不插手，放開後下一次回報再套用。
-        guard resizeStart == nil else { return }
-        layout(at: controlPanel.frame.origin)
+        // 一律延到下一輪主執行緒再排：回報常在 SwiftUI 排版途中送來（例如 layout(at:) 搬字幕時），
+        // 當場重排會巢狀呼叫 layout(at:)。v0.1.78 就這樣在啟動擺位時讀到還在 (0,0) 的控制列，
+        // 字幕被搬到螢幕左下角；也會讓「改視窗→重新量→改視窗」在同一個呼叫堆疊裡打轉。
+        guard !bubbleRelayoutPending else { return }
+        bubbleRelayoutPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.bubbleRelayoutPending = false
+            // 正在拉邊框時不插手，放開後下一次回報再套用。
+            guard self.resizeStart == nil else { return }
+            self.layout(at: self.controlPanel.frame.origin)
+        }
     }
 
     /// 控制面板內容變高時，底邊不動、往上長，字幕跟著往上推。
