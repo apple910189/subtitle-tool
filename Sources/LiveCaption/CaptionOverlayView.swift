@@ -141,9 +141,10 @@ struct CaptionOverlayView: View {
                 && old.containerHeight == new.containerHeight
             if atBottom {
                 followLatest = true
-            } else if sameSize && new.offset < old.offset {
-                // 內容大小沒變、位置往上：只可能是使用者自己捲的。
-                // 內容變多造成的「不在底部」不能算，否則一來新字幕就停止跟隨。
+            } else if new.offset < old.offset && ScrollWheelWatcher.shared.recentlyScrolled {
+                // 只有剛滾過滾輪才算使用者往上捲。原本用「內容大小沒變、位置往上」推測，
+                // 但泡泡模式新段落進來時視窗跟著改高度、LazyVStack 也會修正估計的列高，
+                // 捲動位置會被系統調整好幾次，常被誤判成往上捲，跳出歷史和「回到最新」（使用者回報）。
                 followLatest = false
             }
             if !sameSize && followLatest {
@@ -572,4 +573,26 @@ struct ResizeHandle: NSViewRepresentable {
             onEnd?()
         }
     }
+}
+
+/// 記錄最近一次滾輪事件的時間，用來分辨捲動位置的變化是使用者滾的還是版面變動造成的。
+///
+/// 用 local monitor：App 不是作用中時，送到自己視窗的滾輪事件照樣會經過 NSApp，
+/// local monitor 收得到，不需要輔助使用權限。只記時間、原樣放行事件。
+@MainActor
+final class ScrollWheelWatcher {
+    static let shared = ScrollWheelWatcher()
+    private var lastWheel = Date.distantPast
+    private var monitor: Any?
+
+    private init() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            // 觸控板放開後的慣性捲動也算（momentumPhase），那是使用者那一下的延續。
+            if event.scrollingDeltaY != 0 { self?.lastWheel = Date() }
+            return event
+        }
+    }
+
+    /// 0.5 秒內滾過：慣性捲動結束後的最後幾次位置變化也還算在內。
+    var recentlyScrolled: Bool { Date().timeIntervalSince(lastWheel) < 0.5 }
 }

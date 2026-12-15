@@ -97,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let defaults = UserDefaults.standard
         if let width = defaults.object(forKey: SizeKeys.width) as? Double { captionWidth = width }
         if let height = defaults.object(forKey: SizeKeys.height) as? Double { captionHeight = height }
+        // 一開始就裝好滾輪監聽：等第一次用到才建的話，使用者的第一次滾動會漏記。
+        _ = ScrollWheelWatcher.shared
         makePanels()
         makeStatusItem()
         positionPanel()
@@ -183,6 +185,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ? [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             : windowBehavior
         panel.hidesOnDeactivate = false
+        // 一定要明確設成 false：沒設過時系統用預設行為，透明視窗上透明（或很淡）的地方會讓滑鼠穿透。
+        // 泡泡模式沒有面板底框，等於整個字幕都穿透、滾輪也收不到，要切一次穿透開關（明確設值）才正常。
+        panel.ignoresMouseEvents = false
         return panel
     }
 
