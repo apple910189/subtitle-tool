@@ -294,10 +294,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let host = NSHostingView(rootView: SettingsView(
             overlay: overlay,
             setLoginItem: { [weak self] enabled in self?.setLoginItem(enabled) ?? false },
-            chooseTranscriptFolder: { [weak self] in self?.chooseTranscriptFolder() }
+            chooseTranscriptFolder: { [weak self] in self?.chooseTranscriptFolder() },
+            contentHeightChanged: { [weak self] height in self?.setSettingsContentHeight(height) }
         ))
-        // 留 intrinsicContentSize 才量得到 fittingSize；視窗大小由 showSettings 自己設。
-        host.sizingOptions = [.intrinsicContentSize]
+        // 內容放在 ScrollView 裡，fittingSize 量不到真正的高度；改由 SettingsView 回報內容高度，
+        // 視窗大小由 applySettingsHeight 自己設，不讓 SwiftUI 驅動（見 AGENTS.md「視窗大小」）。
+        host.sizingOptions = []
         settingsPanel.contentView = host
     }
 
@@ -333,10 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showSettings() {
         // 可能在系統設定裡被改掉，每次打開都重讀。
         overlay.loginItemEnabled = SMAppService.mainApp.status == .enabled
-        if let host = settingsPanel.contentView {
-            host.layoutSubtreeIfNeeded()
-            settingsPanel.setContentSize(host.fittingSize)
-        }
+        settingsPanel.contentView?.layoutSubtreeIfNeeded()
+        applySettingsHeight(keepTop: settingsPositioned)
         if !settingsPositioned {
             // 第一次：右下角對齊字幕面板右上角，放不下就夾回螢幕裡。
             let size = settingsPanel.frame.size
@@ -351,6 +351,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsPanel.orderFrontRegardless()
         attachSettingsPanel()
         overlay.settingsVisible = true
+    }
+
+    /// SettingsView 回報的內容高度（固定頂列＋捲動內容）。
+    private var settingsContentHeight: CGFloat = 400
+
+    /// 分類展開／收合、說明打開都會改內容高度，視窗跟著長縮。
+    /// 延到下一輪主執行緒：在 SwiftUI 排版途中改視窗大小會再觸發排版，泡泡曾因此卡死（v0.1.78）。
+    private func setSettingsContentHeight(_ height: CGFloat) {
+        guard height > 0, abs(height - settingsContentHeight) > 0.5 else { return }
+        settingsContentHeight = height
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.settingsPanel.isVisible else { return }
+            self.applySettingsHeight(keepTop: true)
+        }
+    }
+
+    /// 視窗高度＝內容高度，但不超過 560 點或螢幕可用高度，超過的部分在視窗裡捲。
+    /// keepTop：標題列不動、往下長縮，使用者點的分類標題才不會跑掉。
+    private func applySettingsHeight(keepTop: Bool) {
+        let screen = (settingsPanel.screen ?? panel.screen ?? NSScreen.main)?.visibleFrame
+        let maxHeight = min(560, (screen?.height ?? 800) - 60)
+        let contentHeight = min(max(settingsContentHeight.rounded(.up), 120), maxHeight)
+        let old = settingsPanel.frame
+        var frame = settingsPanel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 360, height: contentHeight))
+        frame.origin.x = old.minX
+        frame.origin.y = keepTop ? old.maxY - frame.height : old.minY
+        if let screen, frame.minY < screen.minY {
+            // 往下長超出螢幕就整個往上推，標題列仍留在螢幕裡。
+            frame.origin.y = min(screen.minY, screen.maxY - frame.height)
+        }
+        guard frame != old else { return }
+        settingsPanel.setFrame(frame, display: true)
     }
 
     /// 設定視窗掛成字幕的子視窗：字幕被拖到別的桌面（指揮中心或拖到畫面邊緣）時一起走，
