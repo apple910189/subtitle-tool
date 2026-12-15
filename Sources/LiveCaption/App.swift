@@ -58,11 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         static let width = "captionPanelWidth"
         static let height = "captionPanelHeight"
     }
-    /// 泡泡模式下最新幾段泡泡＋狀態列的高度（字幕面板回報，0＝不是泡泡模式）。
+    /// 最新幾段泡泡＋狀態列的高度（字幕面板回報；0＝還沒量到，先用使用者拉的高度）。
     /// 跟隨最新時字幕視窗就是這麼高：透明視窗比泡泡高的話，點泡泡上方的空白會點到 app
     /// 而不是後面的影片（使用者回報）。不存檔。
     private var bubbleHeight: CGFloat = 0
-    /// 泡泡模式下使用者往上捲在看歷史：視窗暫時展開到使用者拉的高度。
+    /// 使用者往上捲在看歷史：視窗暫時展開到使用者拉的高度。
     private var bubbleBrowsing = false
     /// 已排了一次「下一輪再依泡泡高度重排」，同一輪裡的多次回報合併成一次。
     private var bubbleRelayoutPending = false
@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             : windowBehavior
         panel.hidesOnDeactivate = false
         // 一定要明確設成 false：沒設過時系統用預設行為，透明視窗上透明（或很淡）的地方會讓滑鼠穿透。
-        // 泡泡模式沒有面板底框，等於整個字幕都穿透、滾輪也收不到，要切一次穿透開關（明確設值）才正常。
+        // 字幕沒有面板底框，等於整個字幕都穿透、滾輪也收不到，要切一次穿透開關（明確設值）才正常。
         panel.ignoresMouseEvents = false
         return panel
     }
@@ -374,9 +374,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 從畫面上實際的高度開始拉：泡泡把面板撐高時，從 captionHeight 起算的話，
     /// 往上拉的前一段會沒有反應。
-    /// 泡泡模式跟隨最新時視窗高度由泡泡決定，拉邊框改的是「看歷史時」的高度，從 captionHeight 起算。
+    /// 跟隨最新時視窗高度由泡泡決定，拉邊框改的是「看歷史時」的高度，從 captionHeight 起算。
     private func beginResize() {
-        let start = bubbleHeight > 0 && !bubbleBrowsing ? captionHeight : panel.frame.height
+        let start = !bubbleBrowsing ? captionHeight : panel.frame.height
         resizeStart = (controlPanel.frame, start)
     }
 
@@ -478,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// 字幕視窗實際的高度：一般模式＝使用者拉的；泡泡模式跟隨最新＝剛好包住泡泡；
+    /// 字幕視窗實際的高度：跟隨最新＝剛好包住泡泡；
     /// 看歷史＝使用者拉的（比泡泡矮的話以泡泡為準，免得一捲反而變小）。
     private var displayedCaptionHeight: CGFloat {
         guard bubbleHeight > 0 else { return captionHeight }
@@ -1428,25 +1428,12 @@ final class OverlayState {
     var fontSize: Double {
         didSet { UserDefaults.standard.set(fontSize, forKey: Keys.fontSize) }
     }
-    /// 最新一句的高光：開關與底色不透明度。有人覺得紫色底干擾看影片，所以做成可關、可調。
-    var highlightLatest: Bool {
-        didSet { UserDefaults.standard.set(highlightLatest, forKey: Keys.highlight) }
-    }
-    var highlightOpacity: Double {
-        didSet { UserDefaults.standard.set(highlightOpacity, forKey: Keys.highlightOpacity) }
-    }
-    static let defaultHighlightOpacity = 0.28
-
-    /// 泡泡模式：一段一個泡泡、沒有面板底框，只留最新幾段；舊的往上捲才看得到。
-    var bubbleMode: Bool {
-        didSet { UserDefaults.standard.set(bubbleMode, forKey: Keys.bubbleMode) }
-    }
-    /// 泡泡模式同時顯示幾段（含最新一段）。
+    /// 字幕同時顯示幾段定稿的泡泡（不含辨識中那句）。
     var bubbleCount: Double {
         didSet { UserDefaults.standard.set(bubbleCount, forKey: Keys.bubbleCount) }
     }
     /// 最新一段泡泡的底色不透明度，往前每一段減半。沒有面板底框，字要靠泡泡底色襯著才讀得到，
-    /// 所以跟一般模式的高光亮度分開設定，預設也比較深。
+    /// 所以預設比舊的「最新一行高光」（0.28）深。
     var bubbleOpacity: Double {
         didSet { UserDefaults.standard.set(bubbleOpacity, forKey: Keys.bubbleOpacity) }
     }
@@ -1470,9 +1457,6 @@ final class OverlayState {
         static let fontSize = "captionFontSize"
         static let fadedBackground = "fadedBackgroundOpacity"
         static let fadedText = "fadedTextOpacity"
-        static let highlight = "highlightLatest"
-        static let highlightOpacity = "highlightOpacity"
-        static let bubbleMode = "bubbleMode"
         static let bubbleCount = "bubbleCount"
         static let bubbleOpacity = "bubbleOpacity"
         /// v0.1.45–0.1.47 的舊格式（只有「連按兩下哪個修飾鍵」的字串），讀進來轉換。
@@ -1497,10 +1481,6 @@ final class OverlayState {
             ?? Self.defaultFadedBackgroundOpacity
         fadedTextOpacity = defaults.object(forKey: Keys.fadedText) as? Double
             ?? Self.defaultFadedTextOpacity
-        highlightLatest = defaults.object(forKey: Keys.highlight) as? Bool ?? true
-        highlightOpacity = defaults.object(forKey: Keys.highlightOpacity) as? Double
-            ?? Self.defaultHighlightOpacity
-        bubbleMode = defaults.object(forKey: Keys.bubbleMode) as? Bool ?? false
         bubbleCount = defaults.object(forKey: Keys.bubbleCount) as? Double ?? Self.defaultBubbleCount
         bubbleOpacity = defaults.object(forKey: Keys.bubbleOpacity) as? Double
             ?? Self.defaultBubbleOpacity
@@ -1548,9 +1528,6 @@ final class OverlayState {
             fadedBackgroundOpacity = fresh.fadedBackgroundOpacity
         }
         if fadedTextOpacity != fresh.fadedTextOpacity { fadedTextOpacity = fresh.fadedTextOpacity }
-        if highlightLatest != fresh.highlightLatest { highlightLatest = fresh.highlightLatest }
-        if highlightOpacity != fresh.highlightOpacity { highlightOpacity = fresh.highlightOpacity }
-        if bubbleMode != fresh.bubbleMode { bubbleMode = fresh.bubbleMode }
         if bubbleCount != fresh.bubbleCount { bubbleCount = fresh.bubbleCount }
         if bubbleOpacity != fresh.bubbleOpacity { bubbleOpacity = fresh.bubbleOpacity }
         if toggleShortcut != fresh.toggleShortcut { toggleShortcut = fresh.toggleShortcut }
@@ -1565,8 +1542,6 @@ final class OverlayState {
         fontSize = Self.defaultFontSize
         fadedBackgroundOpacity = Self.defaultFadedBackgroundOpacity
         fadedTextOpacity = Self.defaultFadedTextOpacity
-        highlightLatest = true
-        highlightOpacity = Self.defaultHighlightOpacity
         bubbleCount = Self.defaultBubbleCount
         bubbleOpacity = Self.defaultBubbleOpacity
     }

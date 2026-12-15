@@ -20,7 +20,8 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             section("字幕面板") {
-                slider("背景", value: $overlay.backgroundOpacity, range: 0...1)
+                // 平常沒有面板底框，這個背景只在往上捲看歷史時出現（至少 50%）。
+                slider("歷史背景", value: $overlay.backgroundOpacity, range: 0...1)
                 // 下限 0.2，避免調到看不見又以為字幕壞了。
                 slider("文字", value: $overlay.textOpacity, range: 0.2...1)
                 slider("字級", value: $overlay.fontSize, range: 12...36, step: 1) {
@@ -28,27 +29,13 @@ struct SettingsView: View {
                 }
             }
 
-            section("新句子") {
-                Toggle("最新一句加高光", isOn: $overlay.highlightLatest)
-                    .toggleStyle(.checkbox)
-                slider("亮度", value: $overlay.highlightOpacity, range: 0.05...0.6)
-                    .disabled(!overlay.highlightLatest)
-                    .opacity(overlay.highlightLatest ? 1 : 0.4)
-            }
-
             section("泡泡") {
-                Toggle("泡泡模式：一段一個泡泡，不顯示面板底框", isOn: $overlay.bubbleMode)
-                    .toggleStyle(.checkbox)
                 // 用滑桿不用下拉選單或 Stepper：設定視窗不搶鍵盤，下拉選單曾經不能用（見 AGENTS.md）。
-                Group {
-                    slider("顯示段數", value: $overlay.bubbleCount, range: 1...5, step: 1) {
-                        "\(Int($0)) 段"
-                    }
-                    slider("亮度", value: $overlay.bubbleOpacity, range: 0.1...1)
+                slider("顯示段數", value: $overlay.bubbleCount, range: 1...5, step: 1) {
+                    "\(Int($0)) 段"
                 }
-                .disabled(!overlay.bubbleMode)
-                .opacity(overlay.bubbleMode ? 1 : 0.4)
-                note("最新一段最亮，往前每段高光減半，超過段數的淡出；往上捲仍可看歷史。字幕保留辨識的原始段落，切短的句子只用在逐字稿。")
+                slider("亮度", value: $overlay.bubbleOpacity, range: 0.1...1)
+                note("一段一個泡泡。辨識中那句在最底下、最亮，往前每段高光減半，超過段數的淡出；在字幕上往上捲可看歷史。字幕保留辨識的原始段落，切短的句子只用在逐字稿。")
             }
 
             section("控制列") {

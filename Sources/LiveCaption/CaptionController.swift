@@ -35,8 +35,6 @@ final class CaptionController {
     /// 字幕面板上的歷史，可以用滾輪往回看。
     /// 停止、切換語言或翻譯都不清空——只有關掉 app 才重來；逐字稿的內容另外在 `records`。
     private(set) var lines: [Line] = []
-    /// 最新一行，面板上加高光，直到下一行出現；新字幕混在舊字幕裡才分得出來。
-    private(set) var latestLineID: UUID?
     /// 還在變動中的那一句，灰字顯示。
     private(set) var volatileText: String = ""
     private(set) var state: State = .idle
@@ -325,7 +323,7 @@ final class CaptionController {
 
     // MARK: - 結果處理
 
-    /// 同一個辨識結果切出來的句子整批處理，高光才能標成同一批。
+    /// 同一個辨識結果切出來的句子整批處理：面板上合成一段（一個泡泡），逐字稿各句分開。
     private func handle(_ segments: [TranscriptionEngine.Segment], clock: SessionClock?) {
         let finals = segments.filter(\.isFinal)
         guard !finals.isEmpty else {
@@ -339,7 +337,6 @@ final class CaptionController {
         if lines.count > historyLimit {
             lines.removeFirst(lines.count - historyLimit)
         }
-        latestLineID = line.id
     }
 
     /// 一個切好的句子：寫進逐字稿、錄音字幕，送去翻譯。回傳它的 id。

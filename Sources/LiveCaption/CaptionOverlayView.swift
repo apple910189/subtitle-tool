@@ -2,14 +2,15 @@ import AppKit
 import SwiftUI
 import Translation
 
-/// 字幕面板：一塊有底色、可拖曳、可調整大小的面板，裡面是可以用滾輪往回看的字幕歷史。
+/// 字幕面板：一段一個泡泡，只顯示最新幾段，沒有面板底框；用滾輪往上捲才展開底框和歷史。
 ///
 /// 版面由下往上長：新的字幕出現在底部，舊的往上推，眼睛不用追著文字跑。
-/// 平常自動跟著最新一句；往上捲去看舊的時就停住不跳，捲回底部才恢復跟隨。
+/// 平常自動跟著最新一段；往上捲去看舊的時就停住不跳，捲回底部或按「回到最新」才恢復跟隨。
+/// （原本還有「整塊底色面板、最新一行加亮條」的一般模式，v0.1.83 依使用者要求捨棄，只留泡泡。）
 ///
-/// 視窗大小只由 AppDelegate 決定（使用者拖邊框），SwiftUI 不去驅動它。
-/// 中間一度做成「量內容高度再去調整 NSPanel」，結果跟 NSHostingView
-/// 自己的 sizing 打架：高度一次算到 2712 點、視窗 y 變成負的跑出螢幕。
+/// 視窗大小由 AppDelegate 決定，SwiftUI 不直接驅動它（sizingOptions = []）：
+/// 這裡只回報泡泡需要的高度，由 AppDelegate 在下一輪主執行緒設定。中間一度讓 NSHostingView
+/// 自己 sizing，結果互相拉扯：高度一次算到 2712 點、視窗 y 變成負的跑出螢幕。
 ///
 /// 控制面板在另一個視窗（ControlPanelView），這樣字幕可以讓滑鼠穿透、控制面板照樣能按。
 struct CaptionOverlayView: View {
@@ -24,9 +25,9 @@ struct CaptionOverlayView: View {
     @State private var followLatest = true
     /// 捲動區可見高度。內容不滿一頁時用來把字幕推到底部。
     @State private var viewportHeight: CGFloat = 0
-    /// 泡泡模式下最新幾段（含暫定那句）的總高度，跟隨最新時才更新。
+    /// 最新幾段（含辨識中那句）的總高度。
     @State private var bubbleRowsHeight: CGFloat = 0
-    /// 狀態列（「正在聆聽…」等）的高度，泡泡模式的視窗也要留它的位置。
+    /// 狀態列（「正在聆聽…」等）的高度，視窗也要留它的位置。
     @State private var statusHeight: CGFloat = 0
 
     /// 用來判斷捲動是使用者造成的，還是內容變多造成的。
@@ -45,14 +46,12 @@ struct CaptionOverlayView: View {
                     reportBubbleLayout()
                 }
         }
-        // 泡泡模式量「最新幾段」要多高。放在捲動區外、用隱藏的副本量：
+        // 量「最新幾段」要多高。放在捲動區外、用隱藏的副本量：
         // v0.1.78 在 LazyVStack 裡逐列量，視窗一改高度可見的列就變、量到的總和跟著變，
         // 視窗再改高度……主執行緒卡在這個循環裡（游標轉圈、翻譯也停了）。副本的高度只跟寬度和內容有關。
-        .background(alignment: .top) {
-            if overlay.bubbleMode { bubbleMeasure }
-        }
+        .background(alignment: .top) { bubbleMeasure }
         // 紫白主題（Theme）：夜空深紫底，邊框一道淡淡的薰衣草光，跟著背景透明度一起變淡。
-        // 泡泡模式平常不畫面板底框，往上捲看歷史時才暫時出現（見 panelBackgroundOpacity）。
+        // 平常不畫面板底框，往上捲看歷史時才暫時出現（見 panelBackgroundOpacity）。
         .background(Theme.panelGradient.opacity(panelBackgroundOpacity),
                     in: .rect(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12)
@@ -70,11 +69,10 @@ struct CaptionOverlayView: View {
         }
     }
 
-    /// 泡泡模式跟隨最新時不畫底框；往上捲看歷史時暫時畫出來，舊泡泡疊在影片上才讀得清楚。
-    /// 這時至少 50%：使用者可能把一般背景調到 0，捲上去卻看不出現在在看歷史。
+    /// 跟隨最新時不畫底框；往上捲看歷史時暫時畫出來，舊泡泡疊在影片上才讀得清楚。
+    /// 這時至少 50%：使用者可能把背景調到 0，捲上去卻看不出現在在看歷史。
     private var panelBackgroundOpacity: Double {
-        guard overlay.bubbleMode else { return overlay.displayedBackgroundOpacity }
-        return followLatest ? 0 : max(overlay.displayedBackgroundOpacity, 0.5)
+        followLatest ? 0 : max(overlay.displayedBackgroundOpacity, 0.5)
     }
 
     // MARK: - 歷史
@@ -82,34 +80,20 @@ struct CaptionOverlayView: View {
     private var history: some View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: rowSpacing) {
-                if overlay.bubbleMode {
-                    bubbleRows
-                    if showsVolatileBubble { volatileBubble }
-                } else {
-                    lineRows
-                    if !controller.volatileText.isEmpty {
-                        CaptionRow(original: controller.volatileText, translated: nil,
-                                   dimmed: true, background: .none, shadowed: false,
-                                   overlay: overlay,
-                                   historyText: controller.historyText,
-                                   transcriptText: controller.fullTranscriptText)
-                    }
-                }
+                bubbleRows
+                if showsVolatileBubble { volatileBubble }
             }
-            // 每句自己帶 6 點左右內距（放高光底色），外圍內距相應縮小，字的位置跟原本差不多。
+            // 泡泡自己帶內距，外圍內距相應縮小。
+            // 刻意不加整體的 .animation：辨識中那句定稿時新段落插進來、辨識中泡泡變空，
+            // 整排泡泡會有一段往上滑的動畫（使用者要取消）。只有舊泡泡的淡出有動畫，見 bubbleRows。
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            // 泡泡模式不做整體動畫：辨識中那句定稿時，新段落插進來、辨識中泡泡變空，
-            // 整排泡泡會有一段往上滑的動畫（使用者要取消）。泡泡模式只讓淡出本身有動畫，見 bubbleRows。
-            .animation(overlay.bubbleMode ? nil : .easeOut(duration: 0.3),
-                       value: controller.latestLineID)
             // 內容不滿一頁時貼底，跟原本「新字幕在底部」的習慣一致。
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottomLeading)
             // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。
             // 必須放在捲動內容裡：放在 ScrollView 後面的話，點擊會被 NSScrollView 先接走。
             .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
         }
-        .onChange(of: overlay.bubbleMode) { reportBubbleLayout() }
         .onChange(of: followLatest) { reportBubbleLayout() }
         .scrollPosition($position)
         .overlay(alignment: .bottom) {
@@ -127,7 +111,7 @@ struct CaptionOverlayView: View {
                           containerHeight: geometry.containerSize.height)
         } action: { old, new in
             viewportHeight = new.containerHeight
-            // 看歷史時視窗變高（泡泡模式展開）：捲動位置從頂端算，不補的話多出來的高度
+            // 看歷史時視窗變高：捲動位置從頂端算，不補的話多出來的高度
             // 會露出下面的內容、可能直接碰到底部又被判成「回到最新」，視窗馬上縮回去。
             // 補成底邊不動，跟視窗往上長的方向一致。不用 defaultScrollAnchor(.bottom)：
             // 那會讓看歷史時一來新字幕畫面就跟著往上漂。
@@ -143,7 +127,7 @@ struct CaptionOverlayView: View {
                 followLatest = true
             } else if new.offset < old.offset && ScrollWheelWatcher.shared.recentlyScrolled {
                 // 只有剛滾過滾輪才算使用者往上捲。原本用「內容大小沒變、位置往上」推測，
-                // 但泡泡模式新段落進來時視窗跟著改高度、LazyVStack 也會修正估計的列高，
+                // 但新段落進來時視窗跟著改高度、LazyVStack 也會修正估計的列高，
                 // 捲動位置會被系統調整好幾次，常被誤判成往上捲，跳出歷史和「回到最新」（使用者回報）。
                 followLatest = false
             }
@@ -155,21 +139,7 @@ struct CaptionOverlayView: View {
 
     private let rowSpacing: CGFloat = 4
 
-    /// 一般模式：一段一行，最新一行加左側亮條高光。
-    private var lineRows: some View {
-        ForEach(controller.lines) { line in
-            CaptionRow(original: line.original, translated: line.translated,
-                       dimmed: false,
-                       background: overlay.highlightLatest && controller.latestLineID == line.id
-                           ? .bar(overlay.highlightOpacity) : .none,
-                       shadowed: false,
-                       overlay: overlay,
-                       historyText: controller.historyText,
-                       transcriptText: controller.fullTranscriptText)
-        }
-    }
-
-    /// 泡泡模式：一段一個泡泡。單位跟一般模式一樣是辨識器的整段定稿（`lines`），
+    /// 一段一個泡泡。單位是辨識器的整段定稿（`lines`），
     /// 不用切短的句子——使用者要字幕保留原始內容，細分只給逐字稿。
     /// 最新的 `bubbleCount` 段顯示，最新一段最亮、往前每段高光減半；
     /// 更舊的淡出但仍留在捲動內容裡，往上捲（不再跟隨最新）時就全部現身，可以看歷史。
@@ -185,10 +155,9 @@ struct CaptionOverlayView: View {
             CaptionRow(original: bubble.original, translated: bubble.translated,
                        dimmed: false,
                        // 歷史泡泡用固定的淡底色：往上捲時要讀得到，又不能比最新幾段搶眼。
-                       background: .bubble(recent
+                       bubbleOpacity: recent
                            ? overlay.bubbleOpacity * pow(0.5, Double(age))
-                           : overlay.bubbleOpacity * 0.25),
-                       shadowed: true,
+                           : overlay.bubbleOpacity * 0.25,
                        overlay: overlay,
                        historyText: controller.historyText,
                        transcriptText: controller.fullTranscriptText)
@@ -199,7 +168,7 @@ struct CaptionOverlayView: View {
         }
     }
 
-    /// 泡泡模式下字幕在跑時，辨識中的那句固定佔最底下一個泡泡，沒內容也不消失：
+    /// 字幕在跑時，辨識中的那句固定佔最底下一個泡泡，沒內容也不消失：
     /// 原本有內容才出現，一句講完消失、下一句開頭又出現，上面的泡泡跟著一直上下跳，很難讀（使用者回報）。
     private var showsVolatileBubble: Bool {
         controller.isRunning || !controller.volatileText.isEmpty
@@ -215,9 +184,8 @@ struct CaptionOverlayView: View {
     private var volatileBubble: some View {
         CaptionRow(original: volatileBubbleText, translated: nil,
                    dimmed: true,
-                   background: .bubble(controller.volatileText.isEmpty
-                       ? overlay.bubbleOpacity * 0.25 : overlay.bubbleOpacity),
-                   shadowed: true,
+                   bubbleOpacity: controller.volatileText.isEmpty
+                       ? overlay.bubbleOpacity * 0.25 : overlay.bubbleOpacity,
                    overlay: overlay,
                    historyText: controller.historyText,
                    transcriptText: controller.fullTranscriptText)
@@ -232,12 +200,12 @@ struct CaptionOverlayView: View {
         return VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(recent) { line in
                 CaptionRow(original: line.original, translated: line.translated,
-                           dimmed: false, background: .bubble(0), shadowed: true,
+                           dimmed: false, bubbleOpacity: 0,
                            overlay: overlay, historyText: { "" }, transcriptText: { "" })
             }
             if hasVolatile {
                 CaptionRow(original: volatileText, translated: nil,
-                           dimmed: true, background: .bubble(0), shadowed: true,
+                           dimmed: true, bubbleOpacity: 0,
                            overlay: overlay, historyText: { "" }, transcriptText: { "" })
             }
         }
@@ -253,17 +221,13 @@ struct CaptionOverlayView: View {
         }
     }
 
-    /// 告訴 AppDelegate 泡泡模式要多高的視窗：跟隨最新時剛好包住最新幾段＋狀態列，
+    /// 告訴 AppDelegate 要多高的視窗：跟隨最新時剛好包住最新幾段＋狀態列，
     /// 泡泡上方不留透明的視窗，點那裡才會點到後面的影片；看歷史時改用使用者拉的高度。
     private func reportBubbleLayout() {
-        guard overlay.bubbleMode else {
-            actions.bubbleLayoutChanged(0, false)
-            return
-        }
         actions.bubbleLayoutChanged(bubbleRowsHeight + statusHeight, !followLatest)
     }
 
-    /// 捲去看歷史時出現的膠囊按鈕：一按回到最新一段（泡泡模式也一樣），恢復跟隨。
+    /// 捲去看歷史時出現的膠囊按鈕：一按回到最新一段，恢復跟隨。
     private var jumpToLatestButton: some View {
         Button {
             followLatest = true
@@ -340,10 +304,8 @@ struct CaptionOverlayView: View {
             label("尚未開始 — 按下方控制列的 ▶", systemImage: "waveform",
                   tint: .white.opacity(0.7))
         case .running:
-            // 泡泡模式的提示寫在辨識中的泡泡裡，這裡不重複，第一句出現時狀態列也不會突然消失。
-            if !overlay.bubbleMode && controller.lines.isEmpty && controller.volatileText.isEmpty {
-                label("正在聆聽系統音訊…", systemImage: "waveform", tint: Theme.lavender.opacity(0.85))
-            }
+            // 「正在聆聽…」寫在辨識中的泡泡裡，這裡不重複，第一段出現時狀態列也不會突然消失。
+            EmptyView()
         }
     }
 
@@ -369,15 +331,8 @@ struct CaptionPanelActions {
     /// 拖哪幾個邊、相對於開始時的螢幕位移。
     var resize: (ResizeEdges, CGSize) -> Void
     var endResize: () -> Void
-    /// 泡泡模式的視窗高度：最新幾段＋狀態列的高度（0＝不是泡泡模式），以及是否正在看歷史。
+    /// 字幕視窗要多高：最新幾段＋狀態列的高度，以及是否正在看歷史。
     var bubbleLayoutChanged: (CGFloat, Bool) -> Void
-}
-
-/// 一列字幕的底色：一般模式最新一行是左側亮條＋淡紫底，泡泡模式每段都是圓角泡泡。
-enum CaptionRowBackground: Equatable {
-    case none
-    case bar(Double)
-    case bubble(Double)
 }
 
 /// 一句字幕：上面原文、下面譯文。兩者都要能自由換行。
@@ -388,10 +343,8 @@ private struct CaptionRow: View {
     let original: String
     let translated: String?
     let dimmed: Bool
-    /// 一般模式最新一行的亮條，或泡泡模式的泡泡底色（數值是底色不透明度）。
-    let background: CaptionRowBackground
-    /// 泡泡模式沒有面板底色，字加一點陰影，泡泡變淡時在亮的影片上也讀得到。
-    let shadowed: Bool
+    /// 泡泡底色的不透明度（最新的最亮，往前減半）。
+    let bubbleOpacity: Double
     var overlay: OverlayState
     let historyText: () -> String
     let transcriptText: () -> String
@@ -415,41 +368,25 @@ private struct CaptionRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .shadow(color: .black.opacity(shadowed ? 0.7 : 0), radius: 2, y: 1)
+        // 沒有面板底色，字加一點陰影，泡泡變淡時在亮的影片上也讀得到。
+        .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
         .opacity(overlay.displayedTextOpacity)
         .textSelection(.enabled)
         // 右側留位置給複製鈕，免得長句被它蓋住。
         .padding(.trailing, 28)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // 每句都留同樣的內距，只有高光的句子才畫底色：內距跟著高光變的話，
-        // 下一批出現時舊句子會整排跳動。
-        .padding(.vertical, isBubble ? 6 : 4)
-        .padding(.leading, isBubble ? 12 : 8)
+        .padding(.vertical, 6)
+        .padding(.leading, 12)
         .background {
-            switch background {
-            case .none:
-                EmptyView()
-            case .bar(let opacity):
-                // 亮度滑桿調底色；左側亮條跟著等比例變，調暗時不會只剩一條刺眼的線。
-                HStack(spacing: 0) {
-                    Theme.amethyst.opacity(min(1, opacity * 3)).frame(width: 3)
-                    Theme.violet.opacity(opacity)
-                }
-                .clipShape(.rect(cornerRadius: 6))
-                // 游標離開、字幕退淡時高光一起變淡，不會留一塊亮紫色在影片上。
+            // 深紫打底再疊主色紫：只用主色紫的話，減半後在亮的畫面上幾乎看不出泡泡。
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Theme.night.opacity(bubbleOpacity * 0.6))
+                .overlay(RoundedRectangle(cornerRadius: 10).fill(Theme.violet.opacity(bubbleOpacity)))
+                .overlay(RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Theme.lavender.opacity(bubbleOpacity * 0.5), lineWidth: 1))
+                // 游標離開、字幕退淡時泡泡一起變淡，不會留一塊亮紫色在影片上。
                 .opacity(overlay.displayedTextOpacity)
                 .allowsHitTesting(false)
-                .transition(.opacity)
-            case .bubble(let opacity):
-                // 深紫打底再疊主色紫：只用主色紫的話，減半後在亮的畫面上幾乎看不出泡泡。
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Theme.night.opacity(opacity * 0.6))
-                    .overlay(RoundedRectangle(cornerRadius: 10).fill(Theme.violet.opacity(opacity)))
-                    .overlay(RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(Theme.lavender.opacity(opacity * 0.5), lineWidth: 1))
-                    .opacity(overlay.displayedTextOpacity)
-                    .allowsHitTesting(false)
-            }
         }
         .overlay(alignment: .topTrailing) {
             if hovered && !dimmed {
@@ -471,10 +408,6 @@ private struct CaptionRow: View {
             Button("複製全部字幕紀錄") { copy(historyText()) }
             Button("複製逐字稿") { copy(transcriptText()) }
         }
-    }
-
-    private var isBubble: Bool {
-        if case .bubble = background { true } else { false }
     }
 
     private var combined: String {

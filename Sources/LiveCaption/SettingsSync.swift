@@ -23,7 +23,7 @@ final class SettingsSync {
     static let syncedKeys = [
         "captionBackgroundOpacity", "captionTextOpacity", "controlPanelOpacity",
         "captionFontSize", "fadeWhenPointerAway", "fadedBackgroundOpacity", "fadedTextOpacity",
-        "highlightLatest", "highlightOpacity", "bubbleMode", "bubbleCount", "bubbleOpacity",
+        "bubbleCount", "bubbleOpacity",
         "pinnedOnTop", "toggleShortcutV2", "settingsShortcut",
         "captionPanelWidth", "captionPanelHeight", "sourceLanguage",
     ]
