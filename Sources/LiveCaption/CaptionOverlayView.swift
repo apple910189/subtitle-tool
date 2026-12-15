@@ -24,6 +24,10 @@ struct CaptionOverlayView: View {
     @State private var followLatest = true
     /// 捲動區可見高度。內容不滿一頁時用來把字幕推到底部。
     @State private var viewportHeight: CGFloat = 0
+    /// 泡泡模式下最新幾段（含暫定那句）的總高度，跟隨最新時才更新。
+    @State private var bubbleRowsHeight: CGFloat = 0
+    /// 狀態列（「正在聆聽…」等）的高度，泡泡模式的視窗也要留它的位置。
+    @State private var statusHeight: CGFloat = 0
 
     /// 用來判斷捲動是使用者造成的，還是內容變多造成的。
     private struct ScrollMetrics: Equatable {
@@ -36,9 +40,13 @@ struct CaptionOverlayView: View {
         VStack(alignment: .leading, spacing: 0) {
             history
             statusRow
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    statusHeight = $0
+                    reportBubbleLayout()
+                }
         }
         // 紫白主題（Theme）：夜空深紫底，邊框一道淡淡的薰衣草光，跟著背景透明度一起變淡。
-        // 泡泡模式不畫面板底框：每段自己有泡泡底色，面板會隨泡泡撐高，畫框反而露出一大塊空白。
+        // 泡泡模式平常不畫面板底框，往上捲看歷史時才暫時出現（見 panelBackgroundOpacity）。
         .background(Theme.panelGradient.opacity(panelBackgroundOpacity),
                     in: .rect(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12)
@@ -56,8 +64,11 @@ struct CaptionOverlayView: View {
         }
     }
 
+    /// 泡泡模式跟隨最新時不畫底框；往上捲看歷史時暫時畫出來，舊泡泡疊在影片上才讀得清楚。
+    /// 這時至少 50%：使用者可能把一般背景調到 0，捲上去卻看不出現在在看歷史。
     private var panelBackgroundOpacity: Double {
-        overlay.bubbleMode ? 0 : overlay.displayedBackgroundOpacity
+        guard overlay.bubbleMode else { return overlay.displayedBackgroundOpacity }
+        return followLatest ? 0 : max(overlay.displayedBackgroundOpacity, 0.5)
     }
 
     // MARK: - 歷史
@@ -97,13 +108,21 @@ struct CaptionOverlayView: View {
             // 使用者往上捲時最新幾段可能捲出畫面、LazyVStack 不再量它們，總和會變小；
             // 這時不更新，免得看歷史看到一半面板縮回去。
             guard followLatest else { return }
-            reportBubbleHeight(rows)
+            bubbleRowsHeight = rows.isEmpty
+                ? 0 : rows.reduce(0, +) + rowSpacing * CGFloat(rows.count - 1) + 16
+            reportBubbleLayout()
         }
-        .onChange(of: overlay.bubbleMode) { _, on in
-            // 關掉泡泡時面板回到使用者拉的高度；打開時等泡泡量好會自己回報。
-            if !on { actions.bubbleHeightChanged(0) }
-        }
+        .onChange(of: overlay.bubbleMode) { reportBubbleLayout() }
+        .onChange(of: followLatest) { reportBubbleLayout() }
         .scrollPosition($position)
+        .overlay(alignment: .bottom) {
+            if !followLatest {
+                jumpToLatestButton
+                    .padding(.bottom, 8)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: followLatest)
         .scrollIndicators(.automatic)
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
             ScrollMetrics(offset: geometry.contentOffset.y,
@@ -111,6 +130,15 @@ struct CaptionOverlayView: View {
                           containerHeight: geometry.containerSize.height)
         } action: { old, new in
             viewportHeight = new.containerHeight
+            // 看歷史時視窗變高（泡泡模式展開）：捲動位置從頂端算，不補的話多出來的高度
+            // 會露出下面的內容、可能直接碰到底部又被判成「回到最新」，視窗馬上縮回去。
+            // 補成底邊不動，跟視窗往上長的方向一致。不用 defaultScrollAnchor(.bottom)：
+            // 那會讓看歷史時一來新字幕畫面就跟著往上漂。
+            let grown = new.containerHeight - old.containerHeight
+            if !followLatest && old.contentHeight == new.contentHeight && abs(grown) > 0.5 {
+                position.scrollTo(y: max(0, new.offset - grown))
+                return
+            }
             let atBottom = new.offset + new.containerHeight >= new.contentHeight - 24
             let sameSize = old.contentHeight == new.contentHeight
                 && old.containerHeight == new.containerHeight
@@ -178,14 +206,33 @@ struct CaptionOverlayView: View {
         }
     }
 
-    /// 最新幾段的總高度＋列距＋上下內距＝面板至少要多高，泡泡才不會被頂端截掉。
-    private func reportBubbleHeight(_ rows: [CGFloat]) {
-        guard overlay.bubbleMode, !rows.isEmpty else {
-            actions.bubbleHeightChanged(0)
+    /// 告訴 AppDelegate 泡泡模式要多高的視窗：跟隨最新時剛好包住最新幾段＋狀態列，
+    /// 泡泡上方不留透明的視窗，點那裡才會點到後面的影片；看歷史時改用使用者拉的高度。
+    private func reportBubbleLayout() {
+        guard overlay.bubbleMode else {
+            actions.bubbleLayoutChanged(0, false)
             return
         }
-        let total = rows.reduce(0, +) + rowSpacing * CGFloat(rows.count - 1) + 16
-        actions.bubbleHeightChanged(total)
+        actions.bubbleLayoutChanged(bubbleRowsHeight + statusHeight, !followLatest)
+    }
+
+    /// 捲去看歷史時出現的膠囊按鈕：一按回到最新一段（泡泡模式也一樣），恢復跟隨。
+    private var jumpToLatestButton: some View {
+        Button {
+            followLatest = true
+            position.scrollTo(edge: .bottom)
+        } label: {
+            Label("回到最新", systemImage: "arrow.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Theme.violet.opacity(0.9)))
+                .overlay(Capsule().strokeBorder(Theme.lavender.opacity(0.6), lineWidth: 1))
+                .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 調整大小
@@ -274,8 +321,8 @@ struct CaptionPanelActions {
     /// 拖哪幾個邊、相對於開始時的螢幕位移。
     var resize: (ResizeEdges, CGSize) -> Void
     var endResize: () -> Void
-    /// 泡泡模式下最新幾段需要的高度；0 表示不需要撐高。
-    var bubbleHeightChanged: (CGFloat) -> Void
+    /// 泡泡模式的視窗高度：最新幾段＋狀態列的高度（0＝不是泡泡模式），以及是否正在看歷史。
+    var bubbleLayoutChanged: (CGFloat, Bool) -> Void
 }
 
 /// 收集「最新幾段」各列的高度。用陣列而不是直接加總，才知道有幾列、要補幾個列距。

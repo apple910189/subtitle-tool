@@ -58,9 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         static let width = "captionPanelWidth"
         static let height = "captionPanelHeight"
     }
-    /// 泡泡模式下最新幾句泡泡需要的高度（字幕面板回報）。比使用者拉的高度還高時，
-    /// 面板暫時往上長，泡泡才不會被面板頂端截掉；不存檔，泡泡變短就回到使用者的高度。
+    /// 泡泡模式下最新幾段泡泡＋狀態列的高度（字幕面板回報，0＝不是泡泡模式）。
+    /// 跟隨最新時字幕視窗就是這麼高：透明視窗比泡泡高的話，點泡泡上方的空白會點到 app
+    /// 而不是後面的影片（使用者回報）。不存檔。
     private var bubbleHeight: CGFloat = 0
+    /// 泡泡模式下使用者往上捲在看歷史：視窗暫時展開到使用者拉的高度。
+    private var bubbleBrowsing = false
     /// 控制面板的高度由 SwiftUI 內容回報（打開設定列會變高）。
     private var controlHeight: CGFloat = 36
     /// 開始拖曳時控制面板的位置；拖曳中的位移都相對於它。
@@ -212,7 +215,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             beginResize: { [weak self] in self?.beginResize() },
             resize: { [weak self] edges, offset in self?.resize(edges, offset) },
             endResize: { [weak self] in self?.endResize() },
-            bubbleHeightChanged: { [weak self] height in self?.setBubbleHeight(height) }
+            bubbleLayoutChanged: { [weak self] height, browsing in
+                self?.setBubbleLayout(height, browsing: browsing)
+            }
         )
         let captionHost = NSHostingView(rootView: RootView(
             controller: controller,
@@ -362,7 +367,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 從畫面上實際的高度開始拉：泡泡把面板撐高時，從 captionHeight 起算的話，
     /// 往上拉的前一段會沒有反應。
-    private func beginResize() { resizeStart = (controlPanel.frame, panel.frame.height) }
+    /// 泡泡模式跟隨最新時視窗高度由泡泡決定，拉邊框改的是「看歷史時」的高度，從 captionHeight 起算。
+    private func beginResize() {
+        let start = bubbleHeight > 0 && !bubbleBrowsing ? captionHeight : panel.frame.height
+        resizeStart = (controlPanel.frame, start)
+    }
 
     /// 底邊貼著控制面板不動；拉左邊時右邊不動，所以 x 要跟著寬度回推。
     private func resize(_ edges: ResizeEdges, _ offset: CGSize) {
@@ -450,7 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 泡泡撐高時以不超出畫面頂端為限。
         let visible = (panel.screen ?? NSScreen.main)?.visibleFrame
         let room = (visible?.maxY ?? .greatestFiniteMagnitude) - (origin.y + controlHeight)
-        let height = max(captionHeight, min(bubbleHeight, room))
+        let height = max(30, min(displayedCaptionHeight, room))
         panel.setFrame(
             NSRect(x: origin.x, y: origin.y + controlHeight,
                    width: captionWidth, height: height),
@@ -462,11 +471,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// 泡泡需要的高度變了：底邊（控制面板）不動，字幕面板往上長或縮回。
-    private func setBubbleHeight(_ height: CGFloat) {
+    /// 字幕視窗實際的高度：一般模式＝使用者拉的；泡泡模式跟隨最新＝剛好包住泡泡；
+    /// 看歷史＝使用者拉的（比泡泡矮的話以泡泡為準，免得一捲反而變小）。
+    private var displayedCaptionHeight: CGFloat {
+        guard bubbleHeight > 0 else { return captionHeight }
+        return bubbleBrowsing ? max(captionHeight, bubbleHeight) : bubbleHeight
+    }
+
+    /// 泡泡的高度或看歷史狀態變了：底邊（控制面板）不動，字幕面板往上長或縮回。
+    private func setBubbleLayout(_ height: CGFloat, browsing: Bool) {
         let rounded = ceil(height)
-        guard abs(rounded - bubbleHeight) > 1 else { return }
+        guard abs(rounded - bubbleHeight) > 1 || browsing != bubbleBrowsing else { return }
         bubbleHeight = rounded
+        bubbleBrowsing = browsing
         // 正在拉邊框時不插手，放開後下一次回報再套用。
         guard resizeStart == nil else { return }
         layout(at: controlPanel.frame.origin)
