@@ -1,6 +1,7 @@
 import Foundation
 
-/// 把每一句定稿字幕寫成逐字稿檔案，放在 ~/Documents/LiveCaption/。
+/// 把每一句定稿字幕寫成逐字稿檔案，放在 iCloud 雲碟的 LiveCaption/recording/
+/// （沒開 iCloud 雲碟時退回 ~/Documents/LiveCaption/）。
 ///
 /// 跟 AppLog 刻意分開：AppLog 是診斷用、只記事件和長度；這裡記的是
 /// 實際聽到的內容，是使用者要的產物，所以放在看得到的地方而不是
@@ -23,9 +24,18 @@ final class TranscriptWriter: @unchecked Sendable {
 
     let fileURL: URL
 
-    /// 逐字稿資料夾，選單列的「打開逐字稿資料夾」會用到。
+    /// 逐字稿資料夾（錄音與字幕檔也放這裡），選單列的「打開逐字稿資料夾」會用到。
+    ///
+    /// 放 iCloud 雲碟是為了換台 Mac 也看得到逐字稿與錄音，跟設定同步一樣直接寫雲碟資料夾
+    /// （理由見 SettingsSync）。子資料夾用 recording：使用者原本就手動建了這個資料夾放逐字稿
+    /// 和錄音，也跟同層的 settings.plist 分開。沒開 iCloud 雲碟時雲碟根目錄不存在，
+    /// 不能自己建（建了也不會同步），所以退回原本的 ~/Documents/LiveCaption。
     static var folder: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        let cloudRoot = SettingsSync.cloudRoot
+        if FileManager.default.fileExists(atPath: cloudRoot.path) {
+            return cloudRoot.appending(path: "LiveCaption/recording", directoryHint: .isDirectory)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Documents/LiveCaption", directoryHint: .isDirectory)
     }
 

@@ -73,7 +73,7 @@ App 只待在**選單列**（`captions.bubble` 圖示），不佔 Dock，也不�
 | 聽的語言 | 控制面板「EN／中」按鈕，按一下切換英文／中文語音。辨識器一次只認一種語言，不會自動偵測。選擇會記住；執行中切換會重啟字幕 |
 | 翻譯開關 | 控制面板的對話泡泡圖示（有底色＝開）。關掉只顯示原文，連語言包下載提示都不會跳。執行中切換會重啟字幕。中文語音時反灰 |
 | 複製字幕 | 每句右鍵，或控制面板的兩個複製按鈕 |
-| 逐字稿 | 控制面板資料夾圖示 → `~/Documents/LiveCaption/` |
+| 逐字稿 | 控制面板資料夾圖示 → iCloud 雲碟 `LiveCaption/recording/`（沒開 iCloud 雲碟時是 `~/Documents/LiveCaption/`） |
 | 移動字幕 | 直接拖曳字幕條 |
 | 滑鼠穿透 | 控制面板手掌圖示。開啟後字幕完全不擋操作、控制面板也會收起，**要從選單列關掉**（選單列圖示會變成禁止手勢提醒你） |
 | 重新置中 | 控制面板向下箭頭圖示 |
@@ -82,7 +82,8 @@ App 只待在**選單列**（`captions.bubble` 圖示），不佔 Dock，也不�
 
 ### 逐字稿
 
-每次開始字幕都會在 `~/Documents/LiveCaption/` 建一份
+每次開始字幕都會在 iCloud 雲碟的 `LiveCaption/recording/` 建一份（沒開 iCloud 雲碟時改存 `~/Documents/LiveCaption/`；錄音也存在同一個資料夾）
+
 `逐字稿-日期-時間.txt`，記下整場的原文與譯文。不含時間碼，長的段落會切成短句，
 一句一段（有譯文時，原文下面緊接譯文）：
 
@@ -101,7 +102,7 @@ but I think we, the psychic timing is notoriously difficult, as I've said, um,
 拿舊的逐字稿檢查切句結果（不用開字幕）：
 
 ```bash
-dist/LiveCaption.app/Contents/MacOS/LiveCaption --split-test ~/Documents/LiveCaption/逐字稿-….txt
+dist/LiveCaption.app/Contents/MacOS/LiveCaption --split-test ~/Library/Mobile\ Documents/com~apple~CloudDocs/LiveCaption/recording/逐字稿-….txt
 ```
 
 畫面上只留最近三行，但檔案留全部。

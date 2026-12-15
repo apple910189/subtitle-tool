@@ -64,7 +64,7 @@ final class SettingsSync {
     }
 
     /// 雲碟資料夾。沒登入 iCloud 或沒開「iCloud 雲碟」時這個資料夾不存在。
-    private static var cloudRoot: URL {
+    nonisolated static var cloudRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
     }
