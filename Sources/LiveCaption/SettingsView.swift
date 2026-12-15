@@ -36,6 +36,21 @@ struct SettingsView: View {
                     .opacity(overlay.highlightLatest ? 1 : 0.4)
             }
 
+            section("泡泡") {
+                Toggle("泡泡模式：一句一個泡泡，不顯示面板底框", isOn: $overlay.bubbleMode)
+                    .toggleStyle(.checkbox)
+                // 用滑桿不用下拉選單或 Stepper：設定視窗不搶鍵盤，下拉選單曾經不能用（見 AGENTS.md）。
+                Group {
+                    slider("顯示句數", value: $overlay.bubbleCount, range: 1...5, step: 1) {
+                        "\(Int($0)) 句"
+                    }
+                    slider("亮度", value: $overlay.bubbleOpacity, range: 0.1...1)
+                }
+                .disabled(!overlay.bubbleMode)
+                .opacity(overlay.bubbleMode ? 1 : 0.4)
+                note("最新一句最亮，往前每句高光減半，超過句數的淡出；往上捲仍可看歷史。")
+            }
+
             section("控制列") {
                 // 下限 0.3：再低就找不到按鈕在哪了。
                 slider("不透明度", value: $overlay.controlOpacity, range: 0.3...1)

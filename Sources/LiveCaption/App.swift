@@ -58,6 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         static let width = "captionPanelWidth"
         static let height = "captionPanelHeight"
     }
+    /// 泡泡模式下最新幾句泡泡需要的高度（字幕面板回報）。比使用者拉的高度還高時，
+    /// 面板暫時往上長，泡泡才不會被面板頂端截掉；不存檔，泡泡變短就回到使用者的高度。
+    private var bubbleHeight: CGFloat = 0
     /// 控制面板的高度由 SwiftUI 內容回報（打開設定列會變高）。
     private var controlHeight: CGFloat = 36
     /// 開始拖曳時控制面板的位置；拖曳中的位移都相對於它。
@@ -208,7 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             drag: { [weak self] offset in self?.drag(offset) },
             beginResize: { [weak self] in self?.beginResize() },
             resize: { [weak self] edges, offset in self?.resize(edges, offset) },
-            endResize: { [weak self] in self?.endResize() }
+            endResize: { [weak self] in self?.endResize() },
+            bubbleHeightChanged: { [weak self] height in self?.setBubbleHeight(height) }
         )
         let captionHost = NSHostingView(rootView: RootView(
             controller: controller,
@@ -356,7 +360,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         layout(at: NSPoint(x: origin.x + offset.width, y: origin.y + offset.height))
     }
 
-    private func beginResize() { resizeStart = (controlPanel.frame, captionHeight) }
+    /// 從畫面上實際的高度開始拉：泡泡把面板撐高時，從 captionHeight 起算的話，
+    /// 往上拉的前一段會沒有反應。
+    private func beginResize() { resizeStart = (controlPanel.frame, panel.frame.height) }
 
     /// 底邊貼著控制面板不動；拉左邊時右邊不動，所以 x 要跟著寬度回推。
     private func resize(_ edges: ResizeEdges, _ offset: CGSize) {
@@ -441,15 +447,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defer { isLayingOut = false }
         // 先搬字幕再搬控制面板：控制面板是字幕的子視窗，搬字幕時它會被一起平移，
         // 順序反過來的話控制面板會被多移一次。
+        // 泡泡撐高時以不超出畫面頂端為限。
+        let visible = (panel.screen ?? NSScreen.main)?.visibleFrame
+        let room = (visible?.maxY ?? .greatestFiniteMagnitude) - (origin.y + controlHeight)
+        let height = max(captionHeight, min(bubbleHeight, room))
         panel.setFrame(
             NSRect(x: origin.x, y: origin.y + controlHeight,
-                   width: captionWidth, height: captionHeight),
+                   width: captionWidth, height: height),
             display: true
         )
         controlPanel.setFrame(
             NSRect(x: origin.x, y: origin.y, width: captionWidth, height: controlHeight),
             display: true
         )
+    }
+
+    /// 泡泡需要的高度變了：底邊（控制面板）不動，字幕面板往上長或縮回。
+    private func setBubbleHeight(_ height: CGFloat) {
+        let rounded = ceil(height)
+        guard abs(rounded - bubbleHeight) > 1 else { return }
+        bubbleHeight = rounded
+        // 正在拉邊框時不插手，放開後下一次回報再套用。
+        guard resizeStart == nil else { return }
+        layout(at: controlPanel.frame.origin)
     }
 
     /// 控制面板內容變高時，底邊不動、往上長，字幕跟著往上推。
@@ -1384,6 +1404,22 @@ final class OverlayState {
     }
     static let defaultHighlightOpacity = 0.28
 
+    /// 泡泡模式：一句一個泡泡、沒有面板底框，只留最新幾句；舊的往上捲才看得到。
+    var bubbleMode: Bool {
+        didSet { UserDefaults.standard.set(bubbleMode, forKey: Keys.bubbleMode) }
+    }
+    /// 泡泡模式同時顯示幾句（含最新一句）。
+    var bubbleCount: Double {
+        didSet { UserDefaults.standard.set(bubbleCount, forKey: Keys.bubbleCount) }
+    }
+    /// 最新一句泡泡的底色不透明度，往前每一句減半。沒有面板底框，字要靠泡泡底色襯著才讀得到，
+    /// 所以跟一般模式的高光亮度分開設定，預設也比較深。
+    var bubbleOpacity: Double {
+        didSet { UserDefaults.standard.set(bubbleOpacity, forKey: Keys.bubbleOpacity) }
+    }
+    static let defaultBubbleCount = 2.0
+    static let defaultBubbleOpacity = 0.6
+
     /// 游標離開時的字幕背景與文字不透明度。
     var fadedBackgroundOpacity: Double {
         didSet { UserDefaults.standard.set(fadedBackgroundOpacity, forKey: Keys.fadedBackground) }
@@ -1403,6 +1439,9 @@ final class OverlayState {
         static let fadedText = "fadedTextOpacity"
         static let highlight = "highlightLatest"
         static let highlightOpacity = "highlightOpacity"
+        static let bubbleMode = "bubbleMode"
+        static let bubbleCount = "bubbleCount"
+        static let bubbleOpacity = "bubbleOpacity"
         /// v0.1.45–0.1.47 的舊格式（只有「連按兩下哪個修飾鍵」的字串），讀進來轉換。
         static let toggleShortcut = "toggleShortcut"
         static let toggleShortcutV2 = "toggleShortcutV2"
@@ -1428,6 +1467,10 @@ final class OverlayState {
         highlightLatest = defaults.object(forKey: Keys.highlight) as? Bool ?? true
         highlightOpacity = defaults.object(forKey: Keys.highlightOpacity) as? Double
             ?? Self.defaultHighlightOpacity
+        bubbleMode = defaults.object(forKey: Keys.bubbleMode) as? Bool ?? false
+        bubbleCount = defaults.object(forKey: Keys.bubbleCount) as? Double ?? Self.defaultBubbleCount
+        bubbleOpacity = defaults.object(forKey: Keys.bubbleOpacity) as? Double
+            ?? Self.defaultBubbleOpacity
         toggleShortcut = defaults.data(forKey: Keys.toggleShortcutV2)
             .flatMap { try? JSONDecoder().decode(ToggleShortcut.self, from: $0) }
             ?? defaults.string(forKey: Keys.toggleShortcut).flatMap(ToggleShortcut.migrate)
@@ -1474,6 +1517,9 @@ final class OverlayState {
         if fadedTextOpacity != fresh.fadedTextOpacity { fadedTextOpacity = fresh.fadedTextOpacity }
         if highlightLatest != fresh.highlightLatest { highlightLatest = fresh.highlightLatest }
         if highlightOpacity != fresh.highlightOpacity { highlightOpacity = fresh.highlightOpacity }
+        if bubbleMode != fresh.bubbleMode { bubbleMode = fresh.bubbleMode }
+        if bubbleCount != fresh.bubbleCount { bubbleCount = fresh.bubbleCount }
+        if bubbleOpacity != fresh.bubbleOpacity { bubbleOpacity = fresh.bubbleOpacity }
         if toggleShortcut != fresh.toggleShortcut { toggleShortcut = fresh.toggleShortcut }
         if settingsShortcut != fresh.settingsShortcut { settingsShortcut = fresh.settingsShortcut }
         if pinnedOnTop != fresh.pinnedOnTop { pinnedOnTop = fresh.pinnedOnTop }
@@ -1488,6 +1534,8 @@ final class OverlayState {
         fadedTextOpacity = Self.defaultFadedTextOpacity
         highlightLatest = true
         highlightOpacity = Self.defaultHighlightOpacity
+        bubbleCount = Self.defaultBubbleCount
+        bubbleOpacity = Self.defaultBubbleOpacity
     }
 }
 

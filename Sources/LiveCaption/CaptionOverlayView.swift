@@ -38,10 +38,11 @@ struct CaptionOverlayView: View {
             statusRow
         }
         // 紫白主題（Theme）：夜空深紫底，邊框一道淡淡的薰衣草光，跟著背景透明度一起變淡。
-        .background(Theme.panelGradient.opacity(overlay.displayedBackgroundOpacity),
+        // 泡泡模式不畫面板底框：每句自己有泡泡底色，面板會隨泡泡撐高，畫框反而露出一大塊空白。
+        .background(Theme.panelGradient.opacity(panelBackgroundOpacity),
                     in: .rect(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12)
-            .strokeBorder(Theme.lavender.opacity(0.35 * overlay.displayedBackgroundOpacity), lineWidth: 1)
+            .strokeBorder(Theme.lavender.opacity(0.35 * panelBackgroundOpacity), lineWidth: 1)
             .allowsHitTesting(false))
         // 面板空白處（捲動區外的邊）也能拖。放在底色之後、內容之下。
         .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
@@ -55,36 +56,53 @@ struct CaptionOverlayView: View {
         }
     }
 
+    private var panelBackgroundOpacity: Double {
+        overlay.bubbleMode ? 0 : overlay.displayedBackgroundOpacity
+    }
+
     // MARK: - 歷史
 
     private var history: some View {
         ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 4) {
-                ForEach(controller.lines) { line in
-                    CaptionRow(original: line.original, translated: line.translated,
-                               dimmed: false,
-                               highlighted: overlay.highlightLatest
-                                   && controller.latestLineID == line.id,
-                               overlay: overlay,
-                               historyText: controller.historyText,
-                               transcriptText: controller.fullTranscriptText)
+            LazyVStack(alignment: .leading, spacing: rowSpacing) {
+                if overlay.bubbleMode {
+                    bubbleRows
+                } else {
+                    lineRows
                 }
                 if !controller.volatileText.isEmpty {
                     CaptionRow(original: controller.volatileText, translated: nil,
-                               dimmed: true, highlighted: false, overlay: overlay,
+                               dimmed: true,
+                               // 泡泡模式沒有面板底色，還在變的那句也給一層淡淡的泡泡，字才讀得到。
+                               background: overlay.bubbleMode
+                                   ? .bubble(overlay.bubbleOpacity * 0.25) : .none,
+                               shadowed: overlay.bubbleMode,
+                               overlay: overlay,
                                historyText: controller.historyText,
                                transcriptText: controller.fullTranscriptText)
+                        .background { bubbleHeightReader(counted: overlay.bubbleMode) }
                 }
             }
             // 每句自己帶 6 點左右內距（放高光底色），外圍內距相應縮小，字的位置跟原本差不多。
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .animation(.easeOut(duration: 0.3), value: controller.latestLineID)
+            .animation(.easeOut(duration: 0.3), value: controller.bubbles.last?.id)
             // 內容不滿一頁時貼底，跟原本「新字幕在底部」的習慣一致。
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottomLeading)
             // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。
             // 必須放在捲動內容裡：放在 ScrollView 後面的話，點擊會被 NSScrollView 先接走。
             .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
+        }
+        .onPreferenceChange(BubbleHeightKey.self) { rows in
+            // 使用者往上捲時最新幾句可能捲出畫面、LazyVStack 不再量它們，總和會變小；
+            // 這時不更新，免得看歷史看到一半面板縮回去。
+            guard followLatest else { return }
+            reportBubbleHeight(rows)
+        }
+        .onChange(of: overlay.bubbleMode) { _, on in
+            // 關掉泡泡時面板回到使用者拉的高度；打開時等泡泡量好會自己回報。
+            if !on { actions.bubbleHeightChanged(0) }
         }
         .scrollPosition($position)
         .scrollIndicators(.automatic)
@@ -108,6 +126,65 @@ struct CaptionOverlayView: View {
                 position.scrollTo(edge: .bottom)
             }
         }
+    }
+
+    private let rowSpacing: CGFloat = 4
+
+    /// 一般模式：一段一行，最新一行加左側亮條高光。
+    private var lineRows: some View {
+        ForEach(controller.lines) { line in
+            CaptionRow(original: line.original, translated: line.translated,
+                       dimmed: false,
+                       background: overlay.highlightLatest && controller.latestLineID == line.id
+                           ? .bar(overlay.highlightOpacity) : .none,
+                       shadowed: false,
+                       overlay: overlay,
+                       historyText: controller.historyText,
+                       transcriptText: controller.fullTranscriptText)
+        }
+    }
+
+    /// 泡泡模式：一句一個泡泡。最新的 `bubbleCount` 句顯示，最新一句最亮、往前每句高光減半；
+    /// 更舊的淡出但仍留在捲動內容裡，往上捲（不再跟隨最新）時就全部現身，可以看歷史。
+    private var bubbleRows: some View {
+        let bubbles = controller.bubbles
+        let count = max(1, Int(overlay.bubbleCount))
+        return ForEach(Array(bubbles.enumerated()), id: \.element.id) { index, bubble in
+            let age = bubbles.count - 1 - index
+            let recent = age < count
+            CaptionRow(original: bubble.original, translated: bubble.translated,
+                       dimmed: false,
+                       // 歷史泡泡用固定的淡底色：往上捲時要讀得到，又不能比最新幾句搶眼。
+                       background: .bubble(recent
+                           ? overlay.bubbleOpacity * pow(0.5, Double(age))
+                           : overlay.bubbleOpacity * 0.25),
+                       shadowed: true,
+                       overlay: overlay,
+                       historyText: controller.historyText,
+                       transcriptText: controller.fullTranscriptText)
+                .opacity(recent || !followLatest ? 1 : 0)
+                // 淡出的泡泡不擋滑鼠：它看不見，選字、右鍵不該點到它。
+                .allowsHitTesting(recent || !followLatest)
+                .background { bubbleHeightReader(counted: recent) }
+        }
+    }
+
+    /// 量一列的高度回報給 `BubbleHeightKey`；不算在「最新幾句」裡的列回報 0。
+    private func bubbleHeightReader(counted: Bool) -> some View {
+        GeometryReader { geometry in
+            Color.clear.preference(key: BubbleHeightKey.self,
+                                   value: counted ? [geometry.size.height] : [])
+        }
+    }
+
+    /// 最新幾句的總高度＋列距＋上下內距＝面板至少要多高，泡泡才不會被頂端截掉。
+    private func reportBubbleHeight(_ rows: [CGFloat]) {
+        guard overlay.bubbleMode, !rows.isEmpty else {
+            actions.bubbleHeightChanged(0)
+            return
+        }
+        let total = rows.reduce(0, +) + rowSpacing * CGFloat(rows.count - 1) + 16
+        actions.bubbleHeightChanged(total)
     }
 
     // MARK: - 調整大小
@@ -196,6 +273,23 @@ struct CaptionPanelActions {
     /// 拖哪幾個邊、相對於開始時的螢幕位移。
     var resize: (ResizeEdges, CGSize) -> Void
     var endResize: () -> Void
+    /// 泡泡模式下最新幾句需要的高度；0 表示不需要撐高。
+    var bubbleHeightChanged: (CGFloat) -> Void
+}
+
+/// 收集「最新幾句」各列的高度。用陣列而不是直接加總，才知道有幾列、要補幾個列距。
+private struct BubbleHeightKey: PreferenceKey {
+    static let defaultValue: [CGFloat] = []
+    static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+/// 一列字幕的底色：一般模式最新一行是左側亮條＋淡紫底，泡泡模式每句都是圓角泡泡。
+enum CaptionRowBackground: Equatable {
+    case none
+    case bar(Double)
+    case bubble(Double)
 }
 
 /// 一句字幕：上面原文、下面譯文。兩者都要能自由換行。
@@ -206,8 +300,10 @@ private struct CaptionRow: View {
     let original: String
     let translated: String?
     let dimmed: Bool
-    /// 最新跳出的那一批：加底色和左側亮條，跟舊句子分開。
-    let highlighted: Bool
+    /// 一般模式最新一行的亮條，或泡泡模式的泡泡底色（數值是底色不透明度）。
+    let background: CaptionRowBackground
+    /// 泡泡模式沒有面板底色，字加一點陰影，泡泡變淡時在亮的影片上也讀得到。
+    let shadowed: Bool
     var overlay: OverlayState
     let historyText: () -> String
     let transcriptText: () -> String
@@ -231,6 +327,7 @@ private struct CaptionRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .shadow(color: .black.opacity(shadowed ? 0.7 : 0), radius: 2, y: 1)
         .opacity(overlay.displayedTextOpacity)
         .textSelection(.enabled)
         // 右側留位置給複製鈕，免得長句被它蓋住。
@@ -238,20 +335,32 @@ private struct CaptionRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // 每句都留同樣的內距，只有高光的句子才畫底色：內距跟著高光變的話，
         // 下一批出現時舊句子會整排跳動。
-        .padding(.vertical, 4)
-        .padding(.leading, 8)
+        .padding(.vertical, isBubble ? 6 : 4)
+        .padding(.leading, isBubble ? 12 : 8)
         .background {
-            if highlighted {
+            switch background {
+            case .none:
+                EmptyView()
+            case .bar(let opacity):
                 // 亮度滑桿調底色；左側亮條跟著等比例變，調暗時不會只剩一條刺眼的線。
                 HStack(spacing: 0) {
-                    Theme.amethyst.opacity(min(1, overlay.highlightOpacity * 3)).frame(width: 3)
-                    Theme.violet.opacity(overlay.highlightOpacity)
+                    Theme.amethyst.opacity(min(1, opacity * 3)).frame(width: 3)
+                    Theme.violet.opacity(opacity)
                 }
                 .clipShape(.rect(cornerRadius: 6))
                 // 游標離開、字幕退淡時高光一起變淡，不會留一塊亮紫色在影片上。
                 .opacity(overlay.displayedTextOpacity)
                 .allowsHitTesting(false)
                 .transition(.opacity)
+            case .bubble(let opacity):
+                // 深紫打底再疊主色紫：只用主色紫的話，減半後在亮的畫面上幾乎看不出泡泡。
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Theme.night.opacity(opacity * 0.6))
+                    .overlay(RoundedRectangle(cornerRadius: 10).fill(Theme.violet.opacity(opacity)))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Theme.lavender.opacity(opacity * 0.5), lineWidth: 1))
+                    .opacity(overlay.displayedTextOpacity)
+                    .allowsHitTesting(false)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -274,6 +383,10 @@ private struct CaptionRow: View {
             Button("複製全部字幕紀錄") { copy(historyText()) }
             Button("複製逐字稿") { copy(transcriptText()) }
         }
+    }
+
+    private var isBubble: Bool {
+        if case .bubble = background { true } else { false }
     }
 
     private var combined: String {
