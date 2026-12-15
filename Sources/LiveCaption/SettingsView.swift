@@ -12,6 +12,10 @@ struct SettingsView: View {
     @Bindable private var sync = SettingsSync.shared
     /// 開關登入時自動啟動，回傳實際結果（可能因為 app 不在 /Applications 而失敗）。
     var setLoginItem: (Bool) -> Bool
+    /// 開資料夾選擇視窗，由 AppDelegate 處理（要暫停「點外面就關閉設定」）。
+    var chooseTranscriptFolder: () -> Void
+    /// 用 @AppStorage 讀，選完資料夾後路徑文字會自己更新。
+    @AppStorage(TranscriptWriter.customFolderKey) private var customFolderPath = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -69,6 +73,21 @@ struct SettingsView: View {
                 note("需要把 app 裝在「應用程式」資料夾（tools/install.sh）。")
             }
 
+            section("逐字稿與錄音") {
+                HStack(spacing: 8) {
+                    Text(Self.displayPath(TranscriptWriter.folder, custom: !customFolderPath.isEmpty))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("選擇…") { chooseTranscriptFolder() }
+                        .controlSize(.small)
+                    Button("預設") { customFolderPath = "" }
+                        .controlSize(.small)
+                        .disabled(customFolderPath.isEmpty)
+                }
+                note("預設存在 iCloud 雲碟的 LiveCaption/recording。改了從下一份逐字稿或錄音開始生效；這個路徑不會同步到其他 Mac。")
+            }
+
             section("同步") {
                 Toggle("用 iCloud 在多台 Mac 間同步設定", isOn: $sync.enabled)
                     .toggleStyle(.checkbox)
@@ -123,6 +142,19 @@ struct SettingsView: View {
             note("「\(action.title)」這組快捷鍵已被其他 app 或系統佔用，請換一組。")
                 .foregroundStyle(.red)
         }
+    }
+
+    /// 路徑寫短一點才放得下：iCloud 雲碟的長路徑改成「iCloud 雲碟/…」，家目錄改成 ~。
+    private static func displayPath(_ url: URL, custom: Bool) -> String {
+        var path = url.path
+        let cloud = SettingsSync.cloudRoot.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(cloud) {
+            path = "iCloud 雲碟" + path.dropFirst(cloud.count)
+        } else if path.hasPrefix(home) {
+            path = "~" + path.dropFirst(home.count)
+        }
+        return custom ? path : path + "（預設）"
     }
 
     private func section(_ title: String,

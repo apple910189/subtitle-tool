@@ -24,13 +24,27 @@ final class TranscriptWriter: @unchecked Sendable {
 
     let fileURL: URL
 
+    /// 使用者在設定裡自選的資料夾路徑（UserDefaults）。不放進 iCloud 同步的鍵：
+    /// 路徑是每台 Mac 自己的，另一台可能沒有同一個資料夾。
+    static let customFolderKey = "transcriptFolderPath"
+
     /// 逐字稿資料夾（錄音與字幕檔也放這裡），選單列的「打開逐字稿資料夾」會用到。
+    /// 設定裡選了資料夾就用那個，否則用預設（`defaultFolder`）。
+    /// 每次開始逐字稿／錄音時才讀，所以設定改了從下一份開始生效，進行中的檔案不會被搬走。
+    static var folder: URL {
+        if let path = UserDefaults.standard.string(forKey: customFolderKey), !path.isEmpty {
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+        return defaultFolder
+    }
+
+    /// 預設資料夾。
     ///
     /// 放 iCloud 雲碟是為了換台 Mac 也看得到逐字稿與錄音，跟設定同步一樣直接寫雲碟資料夾
     /// （理由見 SettingsSync）。子資料夾用 recording：使用者原本就手動建了這個資料夾放逐字稿
     /// 和錄音，也跟同層的 settings.plist 分開。沒開 iCloud 雲碟時雲碟根目錄不存在，
     /// 不能自己建（建了也不會同步），所以退回原本的 ~/Documents/LiveCaption。
-    static var folder: URL {
+    static var defaultFolder: URL {
         let cloudRoot = SettingsSync.cloudRoot
         if FileManager.default.fileExists(atPath: cloudRoot.path) {
             return cloudRoot.appending(path: "LiveCaption/recording", directoryHint: .isDirectory)

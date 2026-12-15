@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isCollapsed = false
     /// 設定視窗。獨立出來，往後設定變多也不會擠到控制列。
     private var settingsPanel: NSPanel!
+    /// 正在用 NSOpenPanel 選逐字稿資料夾；這段期間點擊不關閉設定視窗。
+    private var choosingFolder = false
     /// 設定視窗是否已經擺過位置。第一次打開時放在字幕旁邊，之後尊重使用者拖到的地方。
     private var settingsPositioned = false
     /// 按鈕提示浮窗：獨立視窗才能浮出控制列範圍、跟著滑鼠走。
@@ -275,11 +277,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsPanel.delegate = self
         let host = NSHostingView(rootView: SettingsView(
             overlay: overlay,
-            setLoginItem: { [weak self] enabled in self?.setLoginItem(enabled) ?? false }
+            setLoginItem: { [weak self] enabled in self?.setLoginItem(enabled) ?? false },
+            chooseTranscriptFolder: { [weak self] in self?.chooseTranscriptFolder() }
         ))
         // 留 intrinsicContentSize 才量得到 fittingSize；視窗大小由 showSettings 自己設。
         host.sizingOptions = [.intrinsicContentSize]
         settingsPanel.contentView = host
+    }
+
+    /// 設定裡「逐字稿與錄音」的「選擇…」。
+    ///
+    /// 選擇視窗是另一個視窗（新版 macOS 甚至是別的行程），點它會被 installSettingsDismiss
+    /// 當成「點外面」把設定關掉，所以選的期間用 choosingFolder 暫停。
+    /// app 平常不是作用中（nonactivatingPanel），不先 activate 的話選擇視窗會躲在別的 app 後面；
+    /// 層級也要比設定視窗高，釘選模式下設定是 .statusBar，否則會被字幕和設定蓋住。
+    private func chooseTranscriptFolder() {
+        guard !choosingFolder else { return }
+        choosingFolder = true
+        defer { choosingFolder = false }
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.prompt = "使用這個資料夾"
+        picker.message = "逐字稿、錄音與字幕檔都會存在這個資料夾"
+        picker.directoryURL = TranscriptWriter.folder
+        picker.level = NSWindow.Level(rawValue: settingsPanel.level.rawValue + 1)
+        NSApp.activate()
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        UserDefaults.standard.set(url.path, forKey: TranscriptWriter.customFolderKey)
+        log.info("逐字稿資料夾改為 \(url.path)")
     }
 
     private func toggleSettings() {
@@ -804,7 +832,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             let window = event.window
             MainActor.assumeIsolated {
-                guard let self, self.settingsPanel.isVisible,
+                guard let self, self.settingsPanel.isVisible, !self.choosingFolder,
                       window !== self.settingsPanel, window !== self.controlPanel else { return }
                 self.settingsPanel.close()
             }
@@ -812,7 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.settingsPanel.isVisible else { return }
+                guard let self, self.settingsPanel.isVisible, !self.choosingFolder else { return }
                 // 全域事件的位置可能落在自己的視窗範圍裡（例如穿透中的字幕），一律用游標位置判斷。
                 let mouse = NSEvent.mouseLocation
                 guard !self.settingsPanel.frame.contains(mouse),
