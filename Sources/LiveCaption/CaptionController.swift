@@ -450,8 +450,11 @@ final class CaptionController {
 
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd-HHmmss"
-        let folder = TranscriptWriter.folder
-        let url = folder.appending(path: "錄音-\(stamp.string(from: Date())).m4a")
+        // 每次錄音一個資料夾，錄音、字幕檔、這段錄音的逐字稿都放在裡面，
+        // 事後整包搬走或分享不用從一堆同層檔案裡挑。
+        let name = "錄音-\(stamp.string(from: Date()))"
+        let folder = TranscriptWriter.folder.appending(path: name, directoryHint: .isDirectory)
+        let url = folder.appending(path: "\(name).m4a")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let recorder = try AudioRecorder(url: url)
@@ -464,11 +467,12 @@ final class CaptionController {
             // 先開錄音再開字幕：字幕一開始抓到的話也在錄音範圍內。
             try await recorder.start()
             self.recorder = recorder
-            subtitleWriter = SubtitleWriter(audioURL: url)
+            let startedAt = Date()
+            subtitleWriter = SubtitleWriter(audioURL: url, startedAt: startedAt)
             cues = []
             subtitlesDirty = true
             recordingURL = url
-            recordingStartedAt = Date()
+            recordingStartedAt = startedAt
         } catch {
             log.error("開始錄音失敗：\(error.localizedDescription)")
             state = .failed("無法錄音：\(error.localizedDescription)")

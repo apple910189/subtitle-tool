@@ -132,8 +132,11 @@ struct SubtitleCue: Sendable {
     var translated: String?
 }
 
-/// 把字幕寫成跟錄音同名的 .srt 與 .vtt。IINA、VLC 會自動載入同名字幕。
+/// 把字幕寫成跟錄音同名的 .srt 與 .vtt（IINA、VLC 會自動載入同名字幕），
+/// 再加一份同名 .txt 逐字稿，只含這段錄音期間的句子。
 ///
+/// 錄音的 .txt 跟主逐字稿分開：主逐字稿從按開始算起、跨越多次錄音，
+/// 放進錄音資料夾的要剛好對得上這段錄音，所以從 cues 另外產生。
 /// 同 TranscriptWriter，整份重寫：譯文比原文晚到，重寫最簡單也不會亂序。
 final class SubtitleWriter: @unchecked Sendable {
 
@@ -141,19 +144,29 @@ final class SubtitleWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.samc.livecaption.subtitle")
     let srtURL: URL
     let vttURL: URL
+    let txtURL: URL
+    private let txtHeader: String
 
-    init(audioURL: URL) {
+    init(audioURL: URL, startedAt: Date) {
         let base = audioURL.deletingPathExtension()
         srtURL = base.appendingPathExtension("srt")
         vttURL = base.appendingPathExtension("vtt")
+        txtURL = base.appendingPathExtension("txt")
+        let readable = DateFormatter()
+        readable.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        txtHeader = "# 錄音逐字稿\n# 開始時間：\(readable.string(from: startedAt))\n\n\n"
     }
 
     func save(_ cues: [SubtitleCue]) {
         let timed = Self.normalized(cues)
-        queue.async { [srtURL, vttURL, log] in
+        let transcript = txtHeader + TranscriptWriter.render(timed.map {
+            TranscriptWriter.Paragraph(original: $0.original, translated: $0.translated)
+        })
+        queue.async { [srtURL, vttURL, txtURL, log] in
             do {
                 try Self.srt(timed).write(to: srtURL, atomically: true, encoding: .utf8)
                 try Self.vtt(timed).write(to: vttURL, atomically: true, encoding: .utf8)
+                try transcript.write(to: txtURL, atomically: true, encoding: .utf8)
             } catch {
                 log.error("字幕檔寫入失敗：\(error.localizedDescription)")
             }

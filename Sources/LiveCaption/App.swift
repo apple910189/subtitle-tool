@@ -1167,9 +1167,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         describePanel("之後")
     }
 
-    /// 開這一輪的逐字稿所在資料夾，並選取當前這一份（有錄音時連同錄音一起選）。
+    /// 開這一輪的逐字稿所在資料夾，並選取當前這一份（有錄音時連同錄音資料夾一起選）。
+    /// 選錄音資料夾而不是裡面的 m4a：兩者在同一層，Finder 才只開一個視窗。
     private func revealTranscripts() {
-        let urls = [controller.transcriptURL, controller.recordingURL]
+        let urls = [controller.transcriptURL, controller.recordingURL?.deletingLastPathComponent()]
             .compactMap { $0 }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         if !urls.isEmpty {
