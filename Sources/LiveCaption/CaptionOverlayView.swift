@@ -99,7 +99,10 @@ struct CaptionOverlayView: View {
             // 每句自己帶 6 點左右內距（放高光底色），外圍內距相應縮小，字的位置跟原本差不多。
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .animation(.easeOut(duration: 0.3), value: controller.latestLineID)
+            // 泡泡模式不做整體動畫：辨識中那句定稿時，新段落插進來、辨識中泡泡變空，
+            // 整排泡泡會有一段往上滑的動畫（使用者要取消）。泡泡模式只讓淡出本身有動畫，見 bubbleRows。
+            .animation(overlay.bubbleMode ? nil : .easeOut(duration: 0.3),
+                       value: controller.latestLineID)
             // 內容不滿一頁時貼底，跟原本「新字幕在底部」的習慣一致。
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottomLeading)
             // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。
@@ -189,7 +192,8 @@ struct CaptionOverlayView: View {
                        overlay: overlay,
                        historyText: controller.historyText,
                        transcriptText: controller.fullTranscriptText)
-                .opacity(recent || !followLatest ? 1 : 0)
+                // 只有這個 opacity 有動畫（舊泡泡淡出），位置不做動畫，泡泡不會往上滑。
+                .animation(.easeOut(duration: 0.3)) { $0.opacity(recent || !followLatest ? 1 : 0) }
                 // 淡出的泡泡不擋滑鼠：它看不見，選字、右鍵不該點到它。
                 .allowsHitTesting(recent || !followLatest)
         }
