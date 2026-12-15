@@ -1404,15 +1404,15 @@ final class OverlayState {
     }
     static let defaultHighlightOpacity = 0.28
 
-    /// 泡泡模式：一句一個泡泡、沒有面板底框，只留最新幾句；舊的往上捲才看得到。
+    /// 泡泡模式：一段一個泡泡、沒有面板底框，只留最新幾段；舊的往上捲才看得到。
     var bubbleMode: Bool {
         didSet { UserDefaults.standard.set(bubbleMode, forKey: Keys.bubbleMode) }
     }
-    /// 泡泡模式同時顯示幾句（含最新一句）。
+    /// 泡泡模式同時顯示幾段（含最新一段）。
     var bubbleCount: Double {
         didSet { UserDefaults.standard.set(bubbleCount, forKey: Keys.bubbleCount) }
     }
-    /// 最新一句泡泡的底色不透明度，往前每一句減半。沒有面板底框，字要靠泡泡底色襯著才讀得到，
+    /// 最新一段泡泡的底色不透明度，往前每一段減半。沒有面板底框，字要靠泡泡底色襯著才讀得到，
     /// 所以跟一般模式的高光亮度分開設定，預設也比較深。
     var bubbleOpacity: Double {
         didSet { UserDefaults.standard.set(bubbleOpacity, forKey: Keys.bubbleOpacity) }

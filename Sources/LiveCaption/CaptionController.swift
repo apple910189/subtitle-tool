@@ -21,14 +21,6 @@ final class CaptionController {
         var pieceTranslations: [UUID: String] = [:]
     }
 
-    /// 泡泡模式的一個單位＝切短後的一句（跟逐字稿 records 同一個 id）。
-    /// 面板一般模式一段一行，泡泡模式要一句一個泡泡，所以另外存一份句子層級的歷史。
-    struct Bubble: Identifiable, Sendable {
-        let id: UUID
-        var original: String
-        var translated: String?
-    }
-
     enum State: Equatable {
         case idle
         case preparing(String)
@@ -45,8 +37,6 @@ final class CaptionController {
     private(set) var lines: [Line] = []
     /// 最新一行，面板上加高光，直到下一行出現；新字幕混在舊字幕裡才分得出來。
     private(set) var latestLineID: UUID?
-    /// 泡泡模式用的句子歷史，跟 `lines` 一樣停止、切換語言都不清空，上限也是 `historyLimit`。
-    private(set) var bubbles: [Bubble] = []
     /// 還在變動中的那一句，灰字顯示。
     private(set) var volatileText: String = ""
     private(set) var state: State = .idle
@@ -358,10 +348,6 @@ final class CaptionController {
         log.info("定稿第 \(records.count + 1) 句（\(segment.text.count) 字）")
 
         records.append(Record(id: id, at: Date(), original: segment.text))
-        bubbles.append(Bubble(id: id, original: segment.text))
-        if bubbles.count > historyLimit {
-            bubbles.removeFirst(bubbles.count - historyLimit)
-        }
         transcriptDirty = true
         addCue(id: id, segment: segment, clock: clock)
 
@@ -385,9 +371,6 @@ final class CaptionController {
             subtitlesDirty = true
             // 停止後才到的譯文：flush 迴圈已經停了，直接寫。
             if flushTask == nil { flushSubtitles() }
-        }
-        if let index = bubbles.lastIndex(where: { $0.id == id }) {
-            bubbles[index].translated = translated
         }
         // 從最新的一行往回找，譯文幾乎都屬於最後幾行。
         guard let index = lines.lastIndex(where: { $0.pieces.contains(id) }) else {

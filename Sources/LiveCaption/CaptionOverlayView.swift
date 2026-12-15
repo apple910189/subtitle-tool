@@ -38,7 +38,7 @@ struct CaptionOverlayView: View {
             statusRow
         }
         // 紫白主題（Theme）：夜空深紫底，邊框一道淡淡的薰衣草光，跟著背景透明度一起變淡。
-        // 泡泡模式不畫面板底框：每句自己有泡泡底色，面板會隨泡泡撐高，畫框反而露出一大塊空白。
+        // 泡泡模式不畫面板底框：每段自己有泡泡底色，面板會隨泡泡撐高，畫框反而露出一大塊空白。
         .background(Theme.panelGradient.opacity(panelBackgroundOpacity),
                     in: .rect(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12)
@@ -87,7 +87,6 @@ struct CaptionOverlayView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .animation(.easeOut(duration: 0.3), value: controller.latestLineID)
-            .animation(.easeOut(duration: 0.3), value: controller.bubbles.last?.id)
             // 內容不滿一頁時貼底，跟原本「新字幕在底部」的習慣一致。
             .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .bottomLeading)
             // 捲動區裡的空白處拖曳＝移動視窗；拖在字上則是選字。
@@ -95,7 +94,7 @@ struct CaptionOverlayView: View {
             .background { WindowDragArea(onBegin: actions.beginDrag, onDrag: actions.drag) }
         }
         .onPreferenceChange(BubbleHeightKey.self) { rows in
-            // 使用者往上捲時最新幾句可能捲出畫面、LazyVStack 不再量它們，總和會變小；
+            // 使用者往上捲時最新幾段可能捲出畫面、LazyVStack 不再量它們，總和會變小；
             // 這時不更新，免得看歷史看到一半面板縮回去。
             guard followLatest else { return }
             reportBubbleHeight(rows)
@@ -144,17 +143,19 @@ struct CaptionOverlayView: View {
         }
     }
 
-    /// 泡泡模式：一句一個泡泡。最新的 `bubbleCount` 句顯示，最新一句最亮、往前每句高光減半；
+    /// 泡泡模式：一段一個泡泡。單位跟一般模式一樣是辨識器的整段定稿（`lines`），
+    /// 不用切短的句子——使用者要字幕保留原始內容，細分只給逐字稿。
+    /// 最新的 `bubbleCount` 段顯示，最新一段最亮、往前每段高光減半；
     /// 更舊的淡出但仍留在捲動內容裡，往上捲（不再跟隨最新）時就全部現身，可以看歷史。
     private var bubbleRows: some View {
-        let bubbles = controller.bubbles
+        let lines = controller.lines
         let count = max(1, Int(overlay.bubbleCount))
-        return ForEach(Array(bubbles.enumerated()), id: \.element.id) { index, bubble in
-            let age = bubbles.count - 1 - index
+        return ForEach(Array(lines.enumerated()), id: \.element.id) { index, bubble in
+            let age = lines.count - 1 - index
             let recent = age < count
             CaptionRow(original: bubble.original, translated: bubble.translated,
                        dimmed: false,
-                       // 歷史泡泡用固定的淡底色：往上捲時要讀得到，又不能比最新幾句搶眼。
+                       // 歷史泡泡用固定的淡底色：往上捲時要讀得到，又不能比最新幾段搶眼。
                        background: .bubble(recent
                            ? overlay.bubbleOpacity * pow(0.5, Double(age))
                            : overlay.bubbleOpacity * 0.25),
@@ -169,7 +170,7 @@ struct CaptionOverlayView: View {
         }
     }
 
-    /// 量一列的高度回報給 `BubbleHeightKey`；不算在「最新幾句」裡的列回報 0。
+    /// 量一列的高度回報給 `BubbleHeightKey`；不算在「最新幾段」裡的列回報 0。
     private func bubbleHeightReader(counted: Bool) -> some View {
         GeometryReader { geometry in
             Color.clear.preference(key: BubbleHeightKey.self,
@@ -177,7 +178,7 @@ struct CaptionOverlayView: View {
         }
     }
 
-    /// 最新幾句的總高度＋列距＋上下內距＝面板至少要多高，泡泡才不會被頂端截掉。
+    /// 最新幾段的總高度＋列距＋上下內距＝面板至少要多高，泡泡才不會被頂端截掉。
     private func reportBubbleHeight(_ rows: [CGFloat]) {
         guard overlay.bubbleMode, !rows.isEmpty else {
             actions.bubbleHeightChanged(0)
@@ -273,11 +274,11 @@ struct CaptionPanelActions {
     /// 拖哪幾個邊、相對於開始時的螢幕位移。
     var resize: (ResizeEdges, CGSize) -> Void
     var endResize: () -> Void
-    /// 泡泡模式下最新幾句需要的高度；0 表示不需要撐高。
+    /// 泡泡模式下最新幾段需要的高度；0 表示不需要撐高。
     var bubbleHeightChanged: (CGFloat) -> Void
 }
 
-/// 收集「最新幾句」各列的高度。用陣列而不是直接加總，才知道有幾列、要補幾個列距。
+/// 收集「最新幾段」各列的高度。用陣列而不是直接加總，才知道有幾列、要補幾個列距。
 private struct BubbleHeightKey: PreferenceKey {
     static let defaultValue: [CGFloat] = []
     static func reduce(value: inout [CGFloat], nextValue: () -> [CGFloat]) {
@@ -285,7 +286,7 @@ private struct BubbleHeightKey: PreferenceKey {
     }
 }
 
-/// 一列字幕的底色：一般模式最新一行是左側亮條＋淡紫底，泡泡模式每句都是圓角泡泡。
+/// 一列字幕的底色：一般模式最新一行是左側亮條＋淡紫底，泡泡模式每段都是圓角泡泡。
 enum CaptionRowBackground: Equatable {
     case none
     case bar(Double)
