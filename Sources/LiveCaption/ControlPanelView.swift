@@ -53,6 +53,16 @@ struct ControlPanelView: View {
                 Task { await controller.setTranslationEnabled(next) }
             }
             recordButton
+            // 錄音中才出現：暫停／繼續。平常不佔控制列的位置。
+            if controller.isRecording {
+                button(controller.isRecordingPaused ? "play.circle" : "pause.circle",
+                       help: controller.isRecordingPaused
+                           ? "繼續錄音"
+                           : "暫停錄音（字幕照跑，暫停期間不錄進檔案）",
+                       isOn: controller.isRecordingPaused) {
+                    controller.toggleRecordingPause()
+                }
+            }
 
             divider
 
@@ -144,30 +154,39 @@ struct ControlPanelView: View {
     }
 
     /// 錄音：存成 m4a 加同名的 .srt / .vtt。錄音中變紅並顯示已錄時間，
-    /// 一眼看得出還在錄，免得忘了關、錄了一整晚。
+    /// 一眼看得出還在錄，免得忘了關、錄了一整晚。暫停時變橘色、時間停住。
     private var recordButton: some View {
         let recording = controller.isRecording
+        let color: Color = !recording ? .white : (controller.isRecordingPaused ? .orange : .red)
         return button(content: HStack(spacing: 3) {
                           Image(systemName: recording ? "stop.circle.fill" : "record.circle")
                               .font(.system(size: 12, weight: .semibold))
-                              .foregroundStyle(recording ? Color.red : .white)
+                              .foregroundStyle(color)
                           if let startedAt = controller.recordingStartedAt {
                               TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                                  Text(Self.elapsed(since: startedAt, now: context.date))
+                                  Text(Self.format(controller.recordingElapsed(at: context.date)))
                                       .font(.system(size: 10, weight: .semibold).monospacedDigit())
                               }
                           }
                       },
                       help: recording
-                          ? "停止錄音（字幕繼續；錄音與字幕檔存在逐字稿資料夾）"
-                          : "開始錄音＋字幕（存成 m4a 與同名 srt/vtt，切換翻譯不會中斷錄音）",
+                          ? "停止錄音和字幕（錄音與字幕檔存在逐字稿資料夾）"
+                          : "開始錄音＋字幕（先為這次錄音命名；存成 m4a 與同名 srt/vtt，切換翻譯不會中斷錄音）",
                       isOn: false, enabled: true) {
-            Task { await controller.toggleRecording() }
+            if recording {
+                Task { await controller.finishRecording() }
+            } else {
+                // 命名視窗是 modal，等這次點擊處理完再開，不要在按鈕動作裡卡住 SwiftUI。
+                DispatchQueue.main.async {
+                    guard let name = actions.askRecordingName() else { return }
+                    Task { await controller.startRecording(named: name) }
+                }
+            }
         }
     }
 
-    private static func elapsed(since start: Date, now: Date) -> String {
-        let seconds = max(0, Int(now.timeIntervalSince(start)))
+    private static func format(_ elapsed: TimeInterval) -> String {
+        let seconds = max(0, Int(elapsed))
         return seconds >= 3600
             ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
             : String(format: "%02d:%02d", seconds / 60, seconds % 60)

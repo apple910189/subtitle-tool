@@ -132,8 +132,20 @@ final class CaptionController {
     private(set) var recordingStartedAt: Date?
     /// 最近一次錄音的檔案，打開資料夾時選它。
     private(set) var recordingURL: URL?
+    /// 這次暫停是從什麼時候開始的；nil 表示沒在暫停。
+    private(set) var recordingPausedAt: Date?
+    /// 之前幾次暫停加起來多久，控制列顯示的錄音時間要扣掉。
+    private var recordingPausedTotal: TimeInterval = 0
 
     var isRecording: Bool { recordingStartedAt != nil }
+    var isRecordingPaused: Bool { recordingPausedAt != nil }
+
+    /// 錄音檔目前有多長（不含暫停的時間）。暫停中停在暫停那一刻。
+    func recordingElapsed(at now: Date) -> TimeInterval {
+        guard let recordingStartedAt else { return 0 }
+        let end = recordingPausedAt ?? now
+        return max(0, end.timeIntervalSince(recordingStartedAt) - recordingPausedTotal)
+    }
 
     // MARK: - 設定
 
@@ -431,25 +443,50 @@ final class CaptionController {
 
     // MARK: - 錄音
 
-    /// 控制列的錄音鈕。開始錄音時字幕還沒開就一起開；停止錄音只收錄音，字幕照跑。
-    func toggleRecording() async {
-        guard !recordingBusy else { return }
-        if isRecording {
+    /// 命名視窗預先填好的錄音名稱，使用者沒改就用它。
+    static func defaultRecordingName() -> String {
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
+        return "錄音-\(stamp.string(from: Date()))"
+    }
+
+    /// 控制列錄音鈕的停止：錄音和字幕一起停。使用者要求：錄完這段就是結束了，
+    /// 字幕繼續跑只會讓逐字稿多出一截沒有錄音的內容。
+    func finishRecording() async {
+        guard !recordingBusy, isRecording else { return }
+        switch state {
+        case .running, .preparing:
+            // toggle() 的停止會一併停錄音，並讓下次開始換一份新逐字稿，跟按字幕停止一樣。
+            await toggle()
+        case .idle, .failed:
             await stopRecording()
-        } else {
-            await startRecording()
         }
     }
 
-    private func startRecording() async {
+    /// 暫停／繼續錄音。字幕照跑（畫面上照樣看得到），只是暫停期間的句子不進這次錄音的字幕檔。
+    func toggleRecordingPause() {
+        guard let recorder else { return }
+        if let pausedAt = recordingPausedAt {
+            recorder.resume()
+            recordingPausedTotal += Date().timeIntervalSince(pausedAt)
+            recordingPausedAt = nil
+        } else {
+            recorder.pause()
+            recordingPausedAt = Date()
+        }
+    }
+
+    /// 開始錄音，name 是命名視窗裡輸入的名稱（資料夾和裡面的檔案都用它）。
+    /// 字幕還沒開就一起開。
+    func startRecording(named rawName: String) async {
+        guard !recordingBusy, !isRecording else { return }
         recordingBusy = true
         defer { recordingBusy = false }
 
-        let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
         // 每次錄音一個資料夾，錄音、字幕檔、這段錄音的逐字稿都放在裡面，
         // 事後整包搬走或分享不用從一堆同層檔案裡挑。
-        let name = "錄音-\(stamp.string(from: Date()))"
+        // 檔案也用同一個名字：IINA、VLC 靠「跟錄音同名」自動載入字幕。
+        let name = Self.availableName(Self.sanitized(rawName), in: TranscriptWriter.folder)
         let folder = TranscriptWriter.folder.appending(path: name, directoryHint: .isDirectory)
         let url = folder.appending(path: "\(name).m4a")
         do {
@@ -470,6 +507,8 @@ final class CaptionController {
             subtitlesDirty = true
             recordingURL = url
             recordingStartedAt = startedAt
+            recordingPausedAt = nil
+            recordingPausedTotal = 0
         } catch {
             log.error("開始錄音失敗：\(error.localizedDescription)")
             state = .failed("無法錄音：\(error.localizedDescription)")
@@ -490,31 +529,56 @@ final class CaptionController {
         guard let recorder else { return }
         self.recorder = nil
         recordingStartedAt = nil
+        recordingPausedAt = nil
         await recorder.stop()
         subtitlesDirty = true
         flushSubtitles()
         log.info("錄音已存：\(recorder.audioURL.lastPathComponent)，字幕 \(cues.count) 句")
     }
 
-    /// 定稿的句子換算成錄音裡的時間。沒在錄音、或這句在按下錄音之前就講完了，都不收。
+    /// 定稿的句子換算成錄音裡的時間。沒在錄音、這句在按下錄音之前就講完了、
+    /// 或整句都落在暫停期間（錄音檔裡沒有這段聲音），都不收。
     private func addCue(id: UUID, segment: TranscriptionEngine.Segment, clock: SessionClock?) {
-        guard let recorder, let recordOrigin = recorder.originDate else { return }
-        let start: TimeInterval
-        let end: TimeInterval
+        guard let recorder else { return }
+        let startDate: Date
+        let endDate: Date
         if let sessionOrigin = clock?.origin,
            let speechStart = segment.speechStart, let speechEnd = segment.speechEnd {
-            let offset = sessionOrigin.timeIntervalSince(recordOrigin)
-            start = offset + speechStart
-            end = offset + speechEnd
+            startDate = sessionOrigin.addingTimeInterval(speechStart)
+            endDate = sessionOrigin.addingTimeInterval(speechEnd)
         } else {
             // 沒有逐字時間時退而求其次：定稿當下往前推兩秒。
-            end = Date().timeIntervalSince(recordOrigin)
-            start = end - 2
+            endDate = Date()
+            startDate = endDate.addingTimeInterval(-2)
         }
-        guard end > 0 else { return }
+        // 換算時扣掉暫停：跨過暫停邊界的句子會被截到邊界，整句在暫停裡的頭尾會重合。
+        guard let start = recorder.recordingTime(at: startDate),
+              let end = recorder.recordingTime(at: endDate),
+              end > 0, end > start else { return }
         cues.append(SubtitleCue(id: id, start: max(0, start), end: end,
                                 original: segment.text, translated: nil))
         subtitlesDirty = true
+    }
+
+    /// 檔名不能有 /（路徑分隔）和 :（Finder 顯示成 /），開頭的 . 會變成隱藏資料夾。
+    /// 清完是空的就用預設名稱。
+    static func sanitized(_ raw: String) -> String {
+        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        while name.hasPrefix(".") { name.removeFirst() }
+        return name.isEmpty ? defaultRecordingName() : name
+    }
+
+    /// 同名資料夾已存在就加上「 2」「 3」…，不要把上一次的錄音蓋掉。
+    static func availableName(_ name: String, in parent: URL) -> String {
+        var candidate = name
+        var number = 2
+        while FileManager.default.fileExists(atPath: parent.appending(path: candidate).path) {
+            candidate = "\(name) \(number)"
+            number += 1
+        }
+        return candidate
     }
 
     private func flushSubtitles() {

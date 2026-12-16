@@ -210,7 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentHeightChanged: { [weak self] height in self?.setControlHeight(height) },
             collapse: { [weak self] in self?.collapse() },
             hideButtonFrameChanged: { [weak self] rect in self?.hideButtonRect = rect },
-            tooltip: { [weak self] text in self?.showTooltip(text) }
+            tooltip: { [weak self] text in self?.showTooltip(text) },
+            askRecordingName: { [weak self] in self?.askRecordingName() }
         )
 
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
@@ -326,6 +327,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard picker.runModal() == .OK, let url = picker.url else { return }
         UserDefaults.standard.set(url.path, forKey: TranscriptWriter.customFolderKey)
         log.info("逐字稿資料夾改為 \(url.path)")
+    }
+
+    /// 開始錄音前的命名視窗，預先填好「錄音-日期時間」並全選，直接按 Enter 就用預設名稱。
+    ///
+    /// 要打字就得讓 app 變成作用中（平常的 nonactivatingPanel 收不到鍵盤），所以先 activate；
+    /// 錄完回到影片要點一下影片，跟平常一樣。期間借用 choosingFolder，免得點視窗把設定關掉；
+    /// 層級要高過字幕，釘選模式下字幕是 .statusBar，否則視窗會被字幕蓋住。
+    private func askRecordingName() -> String? {
+        guard !choosingFolder else { return nil }
+        choosingFolder = true
+        defer { choosingFolder = false }
+        let alert = NSAlert()
+        alert.messageText = "為這次錄音命名"
+        alert.informativeText = "錄音、字幕檔和逐字稿會放在逐字稿資料夾下以這個名字命名的資料夾裡。"
+        alert.addButton(withTitle: "開始錄音")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(string: CaptionController.defaultRecordingName())
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
     }
 
     private func toggleSettings() {
@@ -1598,6 +1623,8 @@ struct PanelActions {
     var hideButtonFrameChanged: (CGRect) -> Void
     /// 在滑鼠旁顯示按鈕提示；nil 收起。
     var tooltip: (String?) -> Void
+    /// 開始錄音前跳出命名視窗；按取消回傳 nil（不錄）。
+    var askRecordingName: () -> String?
 }
 
 /// 包一層是為了把 overlay 的穿透狀態同步到字幕的 NSPanel。

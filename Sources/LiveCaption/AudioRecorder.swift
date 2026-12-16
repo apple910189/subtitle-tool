@@ -17,6 +17,9 @@ final class AudioRecorder: @unchecked Sendable {
     private var framesWritten: AVAudioFramePosition = 0
     private var origin: Date?
     private var silenceFilled: TimeInterval = 0
+    /// 暫停的時段（牆上時間）。最後一段 end 是 nil 表示正在暫停。
+    /// 錄音檔裡沒有這些時段，換算字幕時間要扣掉，補靜音也不能把它們補回來。
+    private var pauses: [(start: Date, end: Date?)] = []
 
     let audioURL: URL
 
@@ -62,15 +65,46 @@ final class AudioRecorder: @unchecked Sendable {
         }
     }
 
-    /// 錄音檔 0 秒對應的時刻。字幕時間用它和辨識流程的起點換算；第一塊音訊到之前是 nil。
-    var originDate: Date? {
-        queue.sync { origin }
+    /// 暫停：之後的音訊直接丟掉，不寫檔也不補靜音，錄音檔裡就是接續的。
+    func pause() {
+        queue.sync {
+            guard !paused else { return }
+            pauses.append((start: Date(), end: nil))
+            log.info("錄音暫停")
+        }
+    }
+
+    func resume() {
+        queue.sync {
+            guard paused, let last = pauses.indices.last else { return }
+            pauses[last].end = Date()
+            log.info("錄音繼續")
+        }
+    }
+
+    /// 某個牆上時刻對應到錄音檔裡的第幾秒。暫停期間的時刻都對到暫停開始那一秒
+    /// （錄音檔裡那段不存在）。第一塊音訊到之前沒有起點，回傳 nil。
+    func recordingTime(at date: Date) -> TimeInterval? {
+        queue.sync { origin.map { elapsed(at: date, origin: $0) } }
+    }
+
+    private var paused: Bool { pauses.last.map { $0.end == nil } ?? false }
+
+    /// 從起點到 date 的時間，扣掉中間暫停的部分。只在 queue 上呼叫。
+    private func elapsed(at date: Date, origin: Date) -> TimeInterval {
+        var seconds = date.timeIntervalSince(origin)
+        for pause in pauses {
+            let start = max(pause.start, origin)
+            let end = min(pause.end ?? date, date)
+            if end > start { seconds -= end.timeIntervalSince(start) }
+        }
+        return seconds
     }
 
     // MARK: - 寫檔
 
     private func write(_ buffer: AVAudioPCMBuffer) {
-        guard let file else { return }
+        guard let file, !paused else { return }
         let now = Date()
         let rate = format.sampleRate
         if origin == nil {
@@ -80,7 +114,7 @@ final class AudioRecorder: @unchecked Sendable {
         // 沒有聲音時 SCStream 可能不送 buffer。不補的話錄音會比實際時間短，
         // 後面的字幕全部對不上，所以落後超過半秒就補一段靜音，讓錄音跟著牆上時間走。
         if let origin {
-            let expected = now.timeIntervalSince(origin) * rate
+            let expected = elapsed(at: now, origin: origin) * rate
             let gap = expected - Double(framesWritten) - Double(buffer.frameLength)
             if gap > rate / 2 {
                 writeSilence(frames: AVAudioFramePosition(gap), to: file)
