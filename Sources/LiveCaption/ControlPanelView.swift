@@ -153,7 +153,7 @@ struct ControlPanelView: View {
         }
     }
 
-    /// 錄音：存成 m4a 加「-音頻字幕」.srt / .vtt。錄音中變紅並顯示已錄時間，
+    /// 錄音：存成 m4a 加同名的 .srt / .vtt。錄音中變紅並顯示已錄時間，
     /// 一眼看得出還在錄，免得忘了關、錄了一整晚。暫停時變橘色、時間停住。
     private var recordButton: some View {
         let recording = controller.isRecording
