@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tooltipTimer: Timer?
     /// 隱藏按鈕在控制面板內容裡的位置（SwiftUI 座標，左上為原點）。
     private var hideButtonRect: CGRect?
+    /// 錄音鈕在控制面板內容裡的位置（SwiftUI 座標，左上為原點），命名泡泡對準它。
+    private var recordButtonRect: CGRect?
+    /// 錄音命名泡泡。nil 表示沒開著；每次開都建新的，輸入框才會重新取得焦點、全選預設名稱。
+    private var recordingPrompt: NSPanel?
     private let iconSize: CGFloat = 44
     private var statusItem: NSStatusItem!
     private let controller = CaptionController()
@@ -106,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startPointerTracking()
         installCopyShortcut()
         installSettingsDismiss()
+        installRecordingPromptDismiss()
         installActivateOnClick()
         installSpaceSync()
         setHomeToActiveSpace(userInitiated: false)
@@ -211,7 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             collapse: { [weak self] in self?.collapse() },
             hideButtonFrameChanged: { [weak self] rect in self?.hideButtonRect = rect },
             tooltip: { [weak self] text in self?.showTooltip(text) },
-            askRecordingName: { [weak self] in self?.askRecordingName() }
+            toggleRecordingPrompt: { [weak self] in self?.toggleRecordingPrompt() },
+            recordButtonFrameChanged: { [weak self] rect in self?.recordButtonRect = rect }
         )
 
         // 空的 sizingOptions：不讓 SwiftUI 內容去驅動視窗大小。
@@ -329,28 +335,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.info("逐字稿資料夾改為 \(url.path)")
     }
 
-    /// 開始錄音前的命名視窗，預先填好「錄音-日期時間」並全選，直接按 Enter 就用預設名稱。
+    // MARK: - 錄音命名泡泡
+
+    /// 錄音鈕在螢幕上的位置（AppKit 座標）。控制面板無邊框，內容高度就是視窗高度。
+    private var recordButtonScreenRect: CGRect? {
+        guard let rect = recordButtonRect else { return nil }
+        let frame = controlPanel.frame
+        return CGRect(x: frame.minX + rect.minX, y: frame.maxY - rect.maxY,
+                      width: rect.width, height: rect.height)
+    }
+
+    private func toggleRecordingPrompt() {
+        recordingPrompt == nil ? showRecordingPrompt() : cancelRecordingPrompt()
+    }
+
+    /// 從錄音鈕上方冒出命名泡泡，預填「錄音-日期時間」並全選，直接按 Enter 就用預設名稱。
     ///
-    /// 要打字就得讓 app 變成作用中（平常的 nonactivatingPanel 收不到鍵盤），所以先 activate；
-    /// 錄完回到影片要點一下影片，跟平常一樣。期間借用 choosingFolder，免得點視窗把設定關掉；
-    /// 層級要高過字幕，釘選模式下字幕是 .statusBar，否則視窗會被字幕蓋住。
-    private func askRecordingName() -> String? {
-        guard !choosingFolder else { return nil }
-        choosingFolder = true
-        defer { choosingFolder = false }
-        let alert = NSAlert()
-        alert.messageText = "為這次錄音命名"
-        alert.informativeText = "錄音、字幕檔和逐字稿會放在逐字稿資料夾下以這個名字命名的資料夾裡。"
-        alert.addButton(withTitle: "開始錄音")
-        alert.addButton(withTitle: "取消")
-        let field = NSTextField(string: CaptionController.defaultRecordingName())
-        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return field.stringValue
+    /// 不用 NSAlert（見 RecordingNameView）。泡泡是 nonactivatingPanel＋可成為 key：
+    /// 打字不用讓 app 變成作用中，影片播放器留在前面；關掉時 surrenderKeyboard 把鍵盤還給它，
+    /// 回到影片按空白鍵就有反應。掛成字幕的子視窗，層級跟字幕一樣，釘選時才不會被字幕蓋住。
+    private func showRecordingPrompt() {
+        guard recordingPrompt == nil, !controller.isRecording,
+              let button = recordButtonScreenRect else { return }
+        showTooltip(nil)
+        let width = RecordingNameView.width
+        let visible = (controlPanel.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 4000, height: 4000)
+        // 泡泡盡量以錄音鈕為中心，超出螢幕就往內推，箭頭照樣對準按鈕。
+        let x = min(max(button.midX - width / 2, visible.minX + 4), visible.maxX - width - 4)
+
+        let prompt = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 100),
+                                  styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: false)
+        prompt.isReleasedWhenClosed = false
+        prompt.isOpaque = false
+        prompt.backgroundColor = .clear
+        prompt.hasShadow = true
+        prompt.hidesOnDeactivate = false
+        prompt.level = panel.level
+        prompt.collectionBehavior = windowBehavior
+        let host = NSHostingView(rootView: RecordingNameView(
+            defaultName: CaptionController.defaultRecordingName(),
+            arrowX: button.midX - x,
+            onConfirm: { [weak self] name in self?.confirmRecordingPrompt(name) },
+            onCancel: { [weak self] in self?.cancelRecordingPrompt() }
+        ))
+        // 跟提示浮窗一樣要量自己的高度，留著 intrinsicContentSize；位置仍由這裡設定。
+        host.sizingOptions = [.intrinsicContentSize]
+        prompt.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let height = host.fittingSize.height
+        // 箭頭尖端貼在錄音鈕上緣上方一點點。
+        prompt.setFrame(NSRect(x: x, y: button.maxY + 2, width: width, height: height), display: true)
+        panel.addChildWindow(prompt, ordered: .above)
+        prompt.makeKeyAndOrderFront(nil)
+        recordingPrompt = prompt
+        log.info("顯示錄音命名泡泡")
+    }
+
+    private func confirmRecordingPrompt(_ name: String) {
+        closeRecordingPrompt()
+        Task { await controller.startRecording(named: name) }
+    }
+
+    private func cancelRecordingPrompt() {
+        guard recordingPrompt != nil else { return }
+        closeRecordingPrompt()
+        log.info("取消錄音命名")
+    }
+
+    private func closeRecordingPrompt() {
+        guard let prompt = recordingPrompt else { return }
+        recordingPrompt = nil
+        let hadKeyboard = prompt.isKeyWindow
+        prompt.parent?.removeChildWindow(prompt)
+        prompt.orderOut(nil)
+        // 懸浮模式下 app 不是作用中，鍵盤要還給影片播放器，否則空白鍵會送到這裡。
+        if overlay.pinnedOnTop, hadKeyboard { surrenderKeyboard() }
+    }
+
+    /// 點命名泡泡以外的地方就取消，跟設定視窗一樣用 local＋global 兩種監聽。
+    /// 錄音鈕本身不算：按鈕自己會切換開關，這裡先關掉的話按鈕又會把它打開。
+    private func installRecordingPromptDismiss() {
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            let window = event.window
+            MainActor.assumeIsolated {
+                guard let self, let prompt = self.recordingPrompt, window !== prompt else { return }
+                if let button = self.recordButtonScreenRect, button.contains(NSEvent.mouseLocation) { return }
+                self.cancelRecordingPrompt()
+            }
+            return event
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let prompt = self.recordingPrompt,
+                      !prompt.frame.contains(NSEvent.mouseLocation) else { return }
+                self.cancelRecordingPrompt()
+            }
+        }
     }
 
     private func toggleSettings() {
@@ -595,6 +678,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if controlPanel.parent === panel { panel.removeChildWindow(controlPanel) }
         // 設定視窗也是子視窗，一起拆，免得跟著字幕被收起來。showPanels 會掛回去。
         detachSettingsPanel()
+        // 字幕要收起或換視窗了，命名泡泡直接取消，不留一個對不到錄音鈕的泡泡。
+        cancelRecordingPrompt()
     }
 
     /// 在滑鼠游標上方顯示提示；nil 收起。
@@ -716,6 +801,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 錄製快捷鍵時，按鍵全部交給錄製，⌘C 也是可以錄的組合。
                 if self.handleRecordingKey(keyCode: keyCode, flags: flags, characters: rawChars) {
                     return true
+                }
+                // 命名泡泡在打字：沒有編輯選單，⌘C／⌘V／⌘X／⌘A／⌘Z 不會自動送到輸入框，這裡轉過去。
+                // 不能落到下面字幕面板的 ⌘C 處理，否則複製的是字幕。
+                if let prompt = self.recordingPrompt, NSApp.keyWindow === prompt {
+                    guard flags == .command else { return false }
+                    let edit: Selector? = switch (key, keyCode) {
+                    case ("c", _): #selector(NSText.copy(_:))
+                    case ("a", _): #selector(NSText.selectAll(_:))
+                    case ("v", _), (_, 9): #selector(NSText.paste(_:))
+                    case ("x", _), (_, 7): #selector(NSText.cut(_:))
+                    case ("z", _), (_, 6): Selector(("undo:"))
+                    default: nil
+                    }
+                    guard let edit else { return false }
+                    return prompt.firstResponder?.tryToPerform(edit, with: nil) ?? false
                 }
                 guard flags == .command, key == "c" || key == "a" else { return false }
                 // 直接送給字幕面板的第一回應者，沿著 responder chain 找得到 copy: 的人。
@@ -943,7 +1043,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let window = event.window
             MainActor.assumeIsolated {
                 guard let self, self.settingsPanel.isVisible, !self.choosingFolder,
-                      window !== self.settingsPanel, window !== self.controlPanel else { return }
+                      window !== self.settingsPanel, window !== self.controlPanel,
+                      window == nil || window !== self.recordingPrompt else { return }
                 self.settingsPanel.close()
             }
             return event
@@ -1623,8 +1724,10 @@ struct PanelActions {
     var hideButtonFrameChanged: (CGRect) -> Void
     /// 在滑鼠旁顯示按鈕提示；nil 收起。
     var tooltip: (String?) -> Void
-    /// 開始錄音前跳出命名視窗；按取消回傳 nil（不錄）。
-    var askRecordingName: () -> String?
+    /// 開關錄音鈕上方的命名泡泡；在泡泡裡按「開始錄音」才真的開始錄。
+    var toggleRecordingPrompt: () -> Void
+    /// 錄音鈕在控制面板內容裡的位置。
+    var recordButtonFrameChanged: (CGRect) -> Void
 }
 
 /// 包一層是為了把 overlay 的穿透狀態同步到字幕的 NSPanel。

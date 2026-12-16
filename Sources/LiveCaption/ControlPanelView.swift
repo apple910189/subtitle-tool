@@ -176,12 +176,13 @@ struct ControlPanelView: View {
             if recording {
                 Task { await controller.finishRecording() }
             } else {
-                // 命名視窗是 modal，等這次點擊處理完再開，不要在按鈕動作裡卡住 SwiftUI。
-                DispatchQueue.main.async {
-                    guard let name = actions.askRecordingName() else { return }
-                    Task { await controller.startRecording(named: name) }
-                }
+                // 命名泡泡從這顆按鈕上方冒出來；按了「開始錄音」才由 AppDelegate 開始錄。
+                actions.toggleRecordingPrompt()
             }
+        }
+        // 回報按鈕位置，命名泡泡的箭頭要對準它。
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+            actions.recordButtonFrameChanged(rect)
         }
     }
 
