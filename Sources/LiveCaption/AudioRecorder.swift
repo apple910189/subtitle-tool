@@ -166,9 +166,9 @@ struct SubtitleCue: Sendable {
     var translated: String?
 }
 
-/// 把字幕寫成跟錄音同名的 .srt 與 .vtt，再加一份「名稱-逐字稿.txt」，只含這段錄音期間的句子。
+/// 把字幕寫成跟錄音同名的 .srt 與 .vtt，再加一份「逐字稿-名稱.txt」，只含這段錄音期間的句子。
 /// 字幕必須跟 m4a 完全同名：IINA 預設只自動載入同名字幕（v0.1.86 加過「-音頻字幕」，已改回）。
-/// 逐字稿加上「-逐字稿」是使用者要求，播放器不讀它，改名不影響。
+/// 逐字稿檔名開頭加「逐字稿-」是使用者要求，播放器不讀它，改名不影響。
 ///
 /// 錄音的 .txt 跟主逐字稿分開：主逐字稿從按開始算起、跨越多次錄音，
 /// 放進錄音資料夾的要剛好對得上這段錄音，所以從 cues 另外產生。
@@ -187,7 +187,7 @@ final class SubtitleWriter: @unchecked Sendable {
         let name = audioURL.deletingPathExtension().lastPathComponent
         srtURL = folder.appending(path: "\(name).srt")
         vttURL = folder.appending(path: "\(name).vtt")
-        txtURL = folder.appending(path: "\(name)-逐字稿.txt")
+        txtURL = folder.appending(path: "逐字稿-\(name).txt")
         let readable = DateFormatter()
         readable.dateFormat = "yyyy-MM-dd HH:mm:ss"
         txtHeader = "# 錄音逐字稿\n# 開始時間：\(readable.string(from: startedAt))\n\n\n"
