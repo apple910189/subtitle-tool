@@ -86,6 +86,13 @@ final class CaptionController {
     var translationActive: Bool { translationEnabled && source.needsTranslation }
 
     var isRunning: Bool { state == .running }
+    /// 按播放鈕會是「開始」（而不是停止）的狀態。
+    var canStart: Bool {
+        switch state {
+        case .idle, .failed: true
+        case .running, .preparing: false
+        }
+    }
 
     // MARK: - 完整歷史
 
@@ -107,6 +114,8 @@ final class CaptionController {
     /// 使用者按了停止：下次開始要開一份新的逐字稿。
     /// 切換語言／翻譯也會在內部停止再開始，但那不算，照樣接著寫同一份。
     private var newTranscriptPending = false
+    /// 命名泡泡在逐字稿建檔前就按了「命名」：先記著，建檔時套用。
+    private var pendingTranscriptName: String?
     private var transcriptDirty = false
     private var flushTask: Task<Void, Never>?
 
@@ -222,6 +231,11 @@ final class CaptionController {
             if writer == nil {
                 writer = try? TranscriptWriter(startedAt: Date(), settings: settings)
                 transcriptURL = writer?.fileURL
+                // 命名泡泡比檔案先出現（準備語音模型要好幾秒），在那之前就按了「命名」的話這裡補上。
+                if let name = pendingTranscriptName, let writer {
+                    pendingTranscriptName = nil
+                    applyTranscriptName(name, to: writer)
+                }
             }
 
             // 3. 翻譯。關掉時完全不碰，連語言包提示都不會跳。
@@ -325,6 +339,8 @@ final class CaptionController {
         case .running, .preparing:
             await stop()
             newTranscriptPending = true
+            // 還沒建檔就停了，這個名字不該套到下一份逐字稿。
+            pendingTranscriptName = nil
             // 停止字幕就是這段結束了，錄音一起收，免得錄下一段沒有字幕的聲音。
             await stopRecording()
         case .idle, .failed:
@@ -439,6 +455,34 @@ final class CaptionController {
             }
             return [paragraph]
         }
+    }
+
+    // MARK: - 逐字稿命名
+
+    /// 開始字幕時命名泡泡預填的名稱，跟 TranscriptWriter 的預設檔名同一個格式。
+    static func defaultTranscriptName() -> String {
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
+        return "逐字稿-\(stamp.string(from: Date()))"
+    }
+
+    /// 命名泡泡按了「命名」。逐字稿檔案已經在了就直接改名；還在準備模型、沒建檔的話先記著，
+    /// 建檔時再改。空白的名字當成不命名。
+    func nameTranscript(_ raw: String) {
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let writer else {
+            pendingTranscriptName = raw
+            return
+        }
+        applyTranscriptName(raw, to: writer)
+    }
+
+    private func applyTranscriptName(_ raw: String, to writer: TranscriptWriter) {
+        let current = writer.fileURL
+        let name = Self.sanitized(raw)
+        guard name != current.deletingPathExtension().lastPathComponent else { return }
+        let unique = Self.availableName(name, in: current.deletingLastPathComponent(), pathExtension: "txt")
+        transcriptURL = writer.rename(to: unique)
     }
 
     // MARK: - 錄音
@@ -570,11 +614,15 @@ final class CaptionController {
         return name.isEmpty ? defaultRecordingName() : name
     }
 
-    /// 同名資料夾已存在就加上「 2」「 3」…，不要把上一次的錄音蓋掉。
-    static func availableName(_ name: String, in parent: URL) -> String {
+    /// 同名資料夾（或加上 pathExtension 的同名檔案）已存在就加上「 2」「 3」…，
+    /// 不要把上一次的錄音或逐字稿蓋掉。
+    static func availableName(_ name: String, in parent: URL, pathExtension: String = "") -> String {
         var candidate = name
         var number = 2
-        while FileManager.default.fileExists(atPath: parent.appending(path: candidate).path) {
+        func path(_ base: String) -> String {
+            parent.appending(path: pathExtension.isEmpty ? base : "\(base).\(pathExtension)").path
+        }
+        while FileManager.default.fileExists(atPath: path(candidate)) {
             candidate = "\(name) \(number)"
             number += 1
         }

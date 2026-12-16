@@ -41,8 +41,15 @@ struct ControlPanelView: View {
         HStack(spacing: 6) {
             // 字幕
             button(controller.isRunning ? "stop.fill" : "play.fill",
-                   help: controller.isRunning ? "停止字幕" : "開始字幕") {
+                   help: controller.isRunning ? "停止字幕" : "開始字幕（同時可以為逐字稿命名）") {
+                let starting = controller.canStart
                 Task { await controller.toggle() }
+                // 字幕先開，不等命名：取消或 7 秒沒動作就用預設檔名，字幕不受影響。
+                if starting { actions.showTranscriptPrompt() }
+            }
+            // 回報按鈕位置，逐字稿命名泡泡的箭頭要對準它。
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                actions.playButtonFrameChanged(rect)
             }
             sourceButton
             button("character.bubble",

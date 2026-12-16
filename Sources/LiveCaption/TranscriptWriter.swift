@@ -22,7 +22,10 @@ final class TranscriptWriter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.samc.livecaption.transcript")
     private let header: String
 
-    let fileURL: URL
+    /// 檔案位置。使用者在命名泡泡裡改名後會變，所以只在 queue 上讀寫：
+    /// 存檔也在 queue 上，改名和存檔才不會交錯（存到舊路徑又生出一份舊檔）。
+    private var currentURL: URL
+    var fileURL: URL { queue.sync { currentURL } }
 
     /// 使用者在設定裡自選的資料夾路徑（UserDefaults）。不放進 iCloud 同步的鍵：
     /// 路徑是每台 Mac 自己的，另一台可能沒有同一個資料夾。
@@ -62,7 +65,8 @@ final class TranscriptWriter: @unchecked Sendable {
 
         let folder = Self.folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        fileURL = folder.appending(path: "逐字稿-\(stamp.string(from: startedAt)).txt")
+        let fileURL = folder.appending(path: "逐字稿-\(stamp.string(from: startedAt)).txt")
+        currentURL = fileURL
 
         header = """
             # 即時字幕逐字稿
@@ -80,14 +84,31 @@ final class TranscriptWriter: @unchecked Sendable {
     /// 不寫時間碼：片段是依停頓切的，時間碼只會把一句話切成好幾行，
     /// 逐字稿要的是能順著讀的文章。
     func save(_ paragraphs: [Paragraph]) {
-        queue.async { [header, fileURL, log] in
+        queue.async { [self] in
             var text = header
             text += Self.render(paragraphs)
             do {
-                try text.write(to: fileURL, atomically: true, encoding: .utf8)
+                try text.write(to: currentURL, atomically: true, encoding: .utf8)
             } catch {
                 log.error("逐字稿寫入失敗：\(error.localizedDescription)")
             }
+        }
+    }
+
+    /// 改名成「name.txt」，留在同一個資料夾。回傳改完的位置（失敗就是原本的）。
+    /// 同名檔案已存在時由呼叫端先挑好不重複的名字。
+    func rename(to name: String) -> URL {
+        queue.sync {
+            let target = currentURL.deletingLastPathComponent().appending(path: "\(name).txt")
+            guard target != currentURL else { return currentURL }
+            do {
+                try FileManager.default.moveItem(at: currentURL, to: target)
+                log.info("逐字稿改名：\(target.lastPathComponent)")
+                currentURL = target
+            } catch {
+                log.error("逐字稿改名失敗：\(error.localizedDescription)")
+            }
+            return currentURL
         }
     }
 
