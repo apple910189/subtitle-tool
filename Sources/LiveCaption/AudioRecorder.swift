@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-/// 把系統音訊錄成 m4a（AAC），搭配同名的 .srt / .vtt 就能邊聽邊看字幕。
+/// 把系統音訊錄成 m4a（AAC），搭配「名稱-音頻字幕.srt／.vtt」就能邊聽邊看字幕。
 ///
 /// 自己開一條 SystemAudioCapture，不跟辨識共用：切換語言或翻譯時辨識流程會整個
 /// 停掉再開（辨識器建立時就綁定語言），共用的話錄音會跟著斷掉一截。
@@ -166,8 +166,9 @@ struct SubtitleCue: Sendable {
     var translated: String?
 }
 
-/// 把字幕寫成跟錄音同名的 .srt 與 .vtt（IINA、VLC 會自動載入同名字幕），
-/// 再加一份同名 .txt 逐字稿，只含這段錄音期間的句子。
+/// 把字幕寫成「名稱-音頻字幕.srt／.vtt」，再加一份「名稱-逐字稿.txt」，只含這段錄音期間的句子。
+/// 檔名加上用途是使用者要求：資料夾裡一眼分得出哪個是字幕、哪個是逐字稿。
+/// 檔名仍以錄音名稱開頭，VLC、IINA 的模糊比對（檔名含影片名稱）還是會自動載入字幕。
 ///
 /// 錄音的 .txt 跟主逐字稿分開：主逐字稿從按開始算起、跨越多次錄音，
 /// 放進錄音資料夾的要剛好對得上這段錄音，所以從 cues 另外產生。
@@ -182,10 +183,11 @@ final class SubtitleWriter: @unchecked Sendable {
     private let txtHeader: String
 
     init(audioURL: URL, startedAt: Date) {
-        let base = audioURL.deletingPathExtension()
-        srtURL = base.appendingPathExtension("srt")
-        vttURL = base.appendingPathExtension("vtt")
-        txtURL = base.appendingPathExtension("txt")
+        let folder = audioURL.deletingLastPathComponent()
+        let name = audioURL.deletingPathExtension().lastPathComponent
+        srtURL = folder.appending(path: "\(name)-音頻字幕.srt")
+        vttURL = folder.appending(path: "\(name)-音頻字幕.vtt")
+        txtURL = folder.appending(path: "\(name)-逐字稿.txt")
         let readable = DateFormatter()
         readable.dateFormat = "yyyy-MM-dd HH:mm:ss"
         txtHeader = "# 錄音逐字稿\n# 開始時間：\(readable.string(from: startedAt))\n\n\n"
