@@ -479,7 +479,7 @@ final class CaptionController {
 
     private func applyTranscriptName(_ raw: String, to writer: TranscriptWriter) {
         let current = writer.fileURL
-        let name = Self.sanitized(raw)
+        let name = fileName(from: raw)
         guard name != current.deletingPathExtension().lastPathComponent else { return }
         let unique = Self.availableName(name, in: current.deletingLastPathComponent(), pathExtension: "txt")
         transcriptURL = writer.rename(to: unique)
@@ -530,7 +530,7 @@ final class CaptionController {
         // 每次錄音一個資料夾，錄音、字幕檔、這段錄音的逐字稿都放在裡面，
         // 事後整包搬走或分享不用從一堆同層檔案裡挑。
         // 檔案也用同一個名字：IINA、VLC 靠「跟錄音同名」自動載入字幕。
-        let name = Self.availableName(Self.sanitized(rawName), in: TranscriptWriter.folder)
+        let name = Self.availableName(fileName(from: rawName), in: TranscriptWriter.folder)
         let folder = TranscriptWriter.folder.appending(path: name, directoryHint: .isDirectory)
         let url = folder.appending(path: "\(name).m4a")
         do {
@@ -604,14 +604,18 @@ final class CaptionController {
         subtitlesDirty = true
     }
 
-    /// 檔名不能有 /（路徑分隔）和 :（Finder 顯示成 /），開頭的 . 會變成隱藏資料夾。
-    /// 清完是空的就用預設名稱。
+    /// 規則（不合法字元、隱形字元、長度上限）見 `FileNaming.sanitized`。清完是空的就用預設名稱。
     static func sanitized(_ raw: String) -> String {
-        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        while name.hasPrefix(".") { name.removeFirst() }
-        return name.isEmpty ? defaultRecordingName() : name
+        FileNaming.sanitized(raw, fallback: defaultRecordingName())
+    }
+
+    /// 同 `sanitized`，名稱被截短時記一筆：檔名跟使用者打的不一樣時，看 log 才知道為什麼。
+    private func fileName(from raw: String) -> String {
+        let name = Self.sanitized(raw)
+        if raw.utf8.count > FileNaming.maxNameBytes {
+            log.info("名稱太長（\(raw.utf8.count) bytes），截短成 \(name.utf8.count) bytes：\(name)")
+        }
+        return name
     }
 
     /// 同名資料夾（或加上 pathExtension 的同名檔案）已存在就加上「 2」「 3」…，
